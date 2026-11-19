@@ -2,7 +2,7 @@
 <package format="3">
   <name>robot_gazebo</name>
   <version>0.1.0</version>
-  <description>Gazebo Harmonic adapter for the project RM65B and CTM2F110 simulation.</description>
+  <description>Gazebo Harmonic adapter for the project RM65B, D455 and standard F120 simulation.</description>
   <maintainer email="ww@example.com">ww</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
@@ -12,7 +12,7 @@
   <exec_depend>joint_state_broadcaster</exec_depend>
   <exec_depend>joint_trajectory_controller</exec_depend>
   <exec_depend>rm_description</exec_depend>
-  <exec_depend>robot_changingtek_description</exec_depend>
+  <exec_depend>robot_realman_moveit_config</exec_depend>
   <exec_depend>ros_gz_sim</exec_depend>
   <exec_depend>xacro</exec_depend>
   <export><build_type>ament_cmake</build_type></export>

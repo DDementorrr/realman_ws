@@ -1,0 +1,19 @@
+width: 640
+height: 480
+fx: 385.7960205078125
+fy: 385.2936706542969
+cx: 316.5489501953125
+cy: 243.6669158935547
+fps: 15
+near: 0.03
+far: 3.0
+sensor_pose:
+- -0.00031313468934966726
+- -0.05918299779295922
+- 7.737507985439152e-05
+- 0.002895017773040544
+- -0.0011849786007531726
+- 0.0015832474693967566
+scope: Simplified rectified RGB-D; image generation does not reproduce real distortion,
+  USB timing, or hand-eye accuracy.
+source: records/commissioning-20261111/camera/stream_summary.json:camera_info.color

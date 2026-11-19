@@ -1,0 +1,15 @@
+schema_version: 1
+frame_id: base_link
+coordinate: marker_center_position_m
+source: records/marker-base-pose-audit-20261112/wall-fit-from-labels.md
+status: provisional_historical_hand_eye_unverified
+marker_dictionary: DICT_4X4_50
+marker_side_m: 0.05
+markers:
+  0: [-0.3798467410, -0.7662886733, 0.8365786846]
+  2: [-0.0711437960, -0.7965865404, 0.7469019772]
+  8: [0.3387612561, -0.8368169593, 0.5729704924]
+  14: [-0.0839905367, -0.5102129481, 0.2202339159]
+  15: [0.1763786180, -0.8208798014, 0.9510732195]
+view_distance_m: 0.65
+home_joint_state_rad: [1.55134, -1.648275, 1.193615, 0.000925, 1.982739, -0.000017]

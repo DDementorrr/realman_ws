@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="rm_65_description">
+  <xacro:arg name="mount_xyz" default="0 0 0"/>
+  <!-- Field mounting: +90 degrees about the unchanged Link6 +Z axis. -->
+  <xacro:arg name="mount_rpy" default="0 0 1.5707963267948966"/>
+  <xacro:arg name="wrist_camera" default="true"/>
+  <!-- CAD reference mount only. No hand-eye/TCP is fabricated. Planning tip is Link6. -->
+  <xacro:include filename="$(find rm_description)/urdf/rm65b_controller.urdf.xacro"/>
+  <xacro:include filename="$(find rm_description)/urdf/ctag2f120.urdf.xacro"/>
+  <xacro:ctag2f120_gripper parent="Link6" prefix="ctag2f120_" mount_xyz="$(arg mount_xyz)" mount_rpy="$(arg mount_rpy)"/>
+  <!-- Historical hand-eye + recorded device frames; nominal housing visual only. -->
+  <xacro:include filename="$(find rm_description)/urdf/d455_camera.xacro"/>
+  <xacro:if value="$(arg wrist_camera)">
+    <xacro:d455_camera legacy_alias="false"/>
+  </xacro:if>
+</robot>

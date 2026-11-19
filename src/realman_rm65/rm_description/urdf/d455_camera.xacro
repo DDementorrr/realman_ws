@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="camera_internal_tf" default="true"/>
+  <xacro:macro name="d455_recorded_frame" params="tf">
+    <link name="${tf['child']}"/>
+    <joint name="${tf['child']}_recorded_joint" type="fixed">
+      <parent link="${tf['parent']}"/><child link="${tf['child']}"/>
+      <origin xyz="${' '.join(str(v) for v in tf['xyz'])}" rpy="${' '.join(str(v) for v in tf['rpy'])}"/>
+    </joint>
+  </xacro:macro>
+  <xacro:macro name="d455_recorded_frames" params="frames">
+    <xacro:if value="${len(frames) > 0}">
+      <xacro:d455_recorded_frame tf="${frames[0]}"/>
+      <xacro:d455_recorded_frames frames="${frames[1:]}"/>
+    </xacro:if>
+  </xacro:macro>
+  <xacro:macro name="d455_camera" params="legacy_alias:=false">
+    <xacro:property name="d455" value="${xacro.load_yaml('$(find rm_description)/config/d455_deployed_calibration.yaml')['transforms']}"/>
+    <xacro:property name="device" value="${xacro.load_yaml('$(find rm_description)/config/d455_device_frames.yaml')}"/>
+    <xacro:property name="housing" value="${device['housing']}"/>
+    <!-- Official nominal housing visual, not a measured mounting/collision envelope. -->
+    <link name="camera_link">
+      <inertial><origin xyz="${' '.join(str(v) for v in housing['center_xyz'])}"/><mass value="0.116"/><inertia ixx="0.000015" ixy="0" ixz="0" iyy="0.00016" iyz="0" izz="0.00016"/></inertial>
+      <!-- camera_link is left depth/IR1, x forward / y left / z up. -->
+      <visual>
+        <origin xyz="${' '.join(str(v) for v in housing['mesh_xyz'])}" rpy="${' '.join(str(v) for v in housing['mesh_rpy'])}"/>
+        <geometry><mesh filename="package://rm_description/meshes/d455/d455.stl" scale="0.001 0.001 0.001"/></geometry>
+        <material name="d455_aluminum"><color rgba="0.65 0.65 0.68 1"/></material>
+      </visual>
+      <collision>
+        <origin xyz="${' '.join(str(v) for v in housing['center_xyz'])}"/>
+        <!-- 3mm fore/aft enclosure allowance includes the observed rear face
+             at Link6 Z=5mm (nominal CAD rear is approximately 7.46mm). -->
+        <geometry><box size="${housing['dimensions'][0] + 0.006} ${housing['dimensions'][1]} ${housing['dimensions'][2]}"/></geometry>
+      </collision>
+    </link>
+    <!-- Historical installation transform; applicability is explicitly unverified. -->
+    <joint name="d455_calibrated_mount" type="fixed">
+      <parent link="${d455['mount']['parent']}"/><child link="camera_link"/>
+      <origin xyz="${' '.join(str(v) for v in d455['mount']['xyz'])}" rpy="${' '.join(str(v) for v in d455['mount']['rpy'])}"/>
+    </joint>
+    <link name="d455_housing_center"/>
+    <joint name="d455_housing_visual_reference" type="fixed">
+      <parent link="camera_link"/><child link="d455_housing_center"/>
+      <origin xyz="${' '.join(str(v) for v in housing['center_xyz'])}"/>
+    </joint>
+    <!-- Hardware driver owns all internal frames; simulation replays device TF. -->
+    <xacro:if value="$(arg camera_internal_tf)">
+      <xacro:d455_recorded_frames frames="${device['transforms']}"/>
+    </xacro:if>
+    <xacro:if value="${legacy_alias}">
+      <link name="wrist_camera_link"/>
+      <joint name="wrist_camera_mount" type="fixed"><parent link="camera_link"/><child link="wrist_camera_link"/></joint>
+    </xacro:if>
+  </xacro:macro>
+</robot>

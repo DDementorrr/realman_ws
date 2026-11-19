@@ -1,6 +1,5 @@
 import os
 from pathlib import Path
-import xml.etree.ElementTree as ET
 import yaml
 
 from ament_index_python.packages import get_package_share_directory
@@ -23,7 +22,6 @@ from launch.substitutions import Command, FindExecutable, LaunchConfiguration, P
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
-from launch_ros.utilities import evaluate_parameters, normalize_parameters
 from moveit_configs_utils import MoveItConfigsBuilder
 
 
@@ -38,9 +36,21 @@ def continue_on_success(label, next_actions):
 
 
 def launch_setup(context):
+    if LaunchConfiguration("pick_place_attachment").perform(context).lower() in {"1", "true", "yes"}:
+        raise RuntimeError("FROZEN: fixed-attachment simulation is disabled; use visual physical-contact grasping")
     with_gripper = LaunchConfiguration("with_gripper").perform(context).lower() in {"1", "true", "yes"}
     physical_grasp = LaunchConfiguration("physical_grasp").perform(context).lower() in {"1", "true", "yes"}
     enable_mtc_execution = LaunchConfiguration("enable_mtc_execution").perform(context).lower() in {"1", "true", "yes"}
+    gripper_model = LaunchConfiguration("gripper_model").perform(context)
+    if gripper_model != "ctag2f120":
+        raise RuntimeError("统一模型只允许标准 CTAG2F120；历史 F110 已归档")
+    if not with_gripper:
+        raise RuntimeError("巡检仿真统一使用带 D455 和标准 F120 的基准模型；原始裸臂参考见 rm_65_config")
+    if not LaunchConfiguration("wrist_camera").perform(context).lower() in {"1", "true", "yes"}:
+        raise RuntimeError("基准模型包含固定相机几何，仅可关闭 wrist_camera_sensor")
+    deployed = True
+    if deployed and (physical_grasp or enable_mtc_execution):
+        raise RuntimeError("CTAG deployment profile has not validated physical grasp/MTC; use independent inspection simulation")
     planner_id = LaunchConfiguration("planner_id").perform(context)
     allowed_planners = {
         "RRTConnectkConfigDefault",
@@ -60,38 +70,23 @@ def launch_setup(context):
         raise RuntimeError("velocity_scaling and acceleration_scaling must be in (0, 1]")
 
     description_share = Path(get_package_share_directory("rm_description"))
-    gripper_share = Path(get_package_share_directory("robot_changingtek_description")) if with_gripper else None
     gazebo_share = Path(get_package_share_directory("robot_gazebo"))
     moveit_share = Path(get_package_share_directory("robot_realman_moveit_config"))
-    planning_urdf = (
-        moveit_share / "urdf" / "rm65b_ctm2f110.urdf.xacro"
-        if with_gripper else description_share / "urdf" / "rm_65.urdf.xacro"
-    )
-    gazebo_xacro = gazebo_share / "urdf" / (
-        "rm65b_ctm2f110_gz.urdf.xacro" if with_gripper else "rm65b_gz.urdf.xacro"
-    )
+    # MoveIt 与 Gazebo 均从组合 xacro 启动展开，避免绕过 YAML 外参。
+    planning_xacro = description_share / "urdf" / "rm65b_ctag2f120.urdf.xacro"
+    gazebo_xacro = gazebo_share / "urdf/rm65b_ctag2f120_gz.urdf.xacro"
     world_arg = LaunchConfiguration("world_file").perform(context).strip()
-    world = Path(world_arg) if world_arg else gazebo_share / "worlds" / (
-        "empty_mimic.sdf" if with_gripper else "empty.sdf"
-    )
+    world = Path(world_arg) if world_arg else gazebo_share / "worlds/empty.sdf"
     if not world.is_file():
         raise RuntimeError(f"Gazebo world file does not exist: {world}")
 
     moveit_config = (
         MoveItConfigsBuilder("rm65b", package_name="robot_realman_moveit_config")
-        .robot_description(file_path=str(planning_urdf), mappings={"link6_type": "Link6", "wrist_camera": LaunchConfiguration("wrist_camera"), "pad_compliance": LaunchConfiguration("pad_compliance")})
-        .robot_description_semantic(file_path=(
-            "config/rm65b_ctm2f110.srdf" if with_gripper else "config/rm65b.srdf"
-        ))
-        .robot_description_kinematics(file_path="config/rm65b_kinematics.yaml")
-        .joint_limits(file_path=(
-            "config/rm65b_ctm2f110_joint_limits.yaml" if with_gripper
-            else "config/rm65b_joint_limits.yaml"
-        ))
-        .trajectory_execution(file_path=(
-            "config/rm65b_ctm2f110_moveit_controllers.yaml"
-            if with_gripper else "config/rm65b_moveit_controllers.yaml"
-        ))
+        .robot_description(file_path=str(planning_xacro), mappings={"wrist_camera": "true"})
+        .robot_description_semantic(file_path=str(description_share / "config" / "rm65b.srdf"))
+        .robot_description_kinematics(file_path="config/rm65b_deployed_kinematics.yaml")
+        .joint_limits(file_path=str(description_share / "config" / "rm65b_joint_limits.yaml"))
+        .trajectory_execution(file_path="config/rm65b_ctag2f120_moveit_controllers.yaml")
         .planning_scene_monitor(
             publish_robot_description=True,
             publish_robot_description_semantic=True,
@@ -99,20 +94,14 @@ def launch_setup(context):
         .planning_pipelines(default_planning_pipeline="ompl", pipelines=["ompl"])
         .to_moveit_configs()
     )
-    if with_gripper:
-        # Keep the accepted bare-arm OMPL configuration unchanged.
-        ompl_file = moveit_share / "config" / "rm65b_ctm2f110_ompl_planning.yaml"
-        moveit_config.planning_pipelines["ompl"] = yaml.safe_load(ompl_file.read_text())
-
+    # 实机与仿真共享几何、语义和规划器配置，仅执行控制器不同。
+    ompl_file = moveit_share / "config/rm65b_ctag2f120_ompl_planning.yaml"
+    moveit_config.planning_pipelines["ompl"] = yaml.safe_load(ompl_file.read_text())
+    mobile_base = LaunchConfiguration("mobile_base").perform(context) == "true"
     gazebo_xml = Command([
         FindExecutable(name="xacro"), " ", str(gazebo_xacro),
-        *([" wrist_camera:=", LaunchConfiguration("wrist_camera")] if with_gripper else []),
-        *([" wrist_camera_sensor:=", LaunchConfiguration("wrist_camera_sensor")] if with_gripper else []),
-        *([" pad_compliance:=", LaunchConfiguration("pad_compliance")] if with_gripper else []),
-        *([" pick_place_attachment:=", LaunchConfiguration("pick_place_attachment")]
-          if with_gripper else []),
-        *([" physical_grasp:=", LaunchConfiguration("physical_grasp")]
-          if with_gripper else []),
+        " wrist_camera_sensor:=", LaunchConfiguration("wrist_camera_sensor"),
+        " mobile_base:=", "true" if mobile_base else "false",
     ])
     gazebo_description = ParameterValue(gazebo_xml, value_type=str)
     headless = LaunchConfiguration("headless").perform(context).lower() in {"1", "true", "yes"}
@@ -141,26 +130,11 @@ def launch_setup(context):
         arguments=["-world", "empty", "-name", "rm65b", "-string", gazebo_xml],
         output="screen",
     )
-    feedback_description = moveit_config.robot_description
-    feedback_remappings = []
-    if with_gripper:
-        # RSP normally overwrites measured mimic joint positions with the
-        # leader's ideal ratio. Gazebo publishes every linkage joint, so TF
-        # must use that feedback, including real constraint error under load.
-        # MoveIt and Gazebo retain their original mimic relations.
-        xml = evaluate_parameters(context, normalize_parameters([moveit_config.robot_description]))[0]['robot_description']
-        feedback_model = ET.fromstring(xml)
-        for joint in feedback_model.findall('joint'):
-            mimic = joint.find('mimic')
-            if joint.get('name', '').startswith('ctm2f110_') and mimic is not None:
-                joint.remove(mimic)
-        feedback_description = {'robot_description': ET.tostring(feedback_model, encoding='unicode')}
-        feedback_remappings = [('robot_description', '/robot_description_feedback')]
+    # RSP直接加载与MoveIt相同的固定模型，不移除mimic或修改关节类型。
     robot_state_publisher = Node(
         package="robot_state_publisher",
         executable="robot_state_publisher",
-        parameters=[feedback_description, {"use_sim_time": True, "publish_frequency": 250.0}],
-        remappings=feedback_remappings,
+        parameters=[moveit_config.robot_description, {"use_sim_time": True, "publish_frequency": 250.0}],
         output="screen",
     )
     gazebo_description_publisher = Node(
@@ -183,9 +157,9 @@ def launch_setup(context):
         parameters=[{"use_sim_time": True}],
         output="screen",
     )
-    controllers = ["joint_state_broadcaster", "rm65b_arm_controller"]
-    if with_gripper:
-        controllers.append("ctm2f110_hand_controller")
+    controllers = ["joint_state_broadcaster", "rm_group_controller"]
+    if mobile_base:
+        controllers.append("inspection_base_controller")
     controller_spawner = Node(
         package="controller_manager",
         executable="spawner",
@@ -213,22 +187,6 @@ def launch_setup(context):
         ],
         output="screen",
     )
-    stop_gazebo = ExecuteProcess(
-        cmd=[
-            "gz", "service", "-s", "/server_control",
-            "--reqtype", "gz.msgs.ServerControl", "--reptype", "gz.msgs.Boolean",
-            "--timeout", "3000", "--req", "stop: true",
-        ],
-        output="screen",
-    )
-    shutdown_stop_requested = {"value": False}
-
-    def stop_gazebo_once(_context):
-        if shutdown_stop_requested["value"]:
-            return []
-        shutdown_stop_requested["value"] = True
-        return [stop_gazebo]
-
     move_group = Node(
         package="moveit_ros_move_group",
         executable="move_group",
@@ -246,15 +204,17 @@ def launch_setup(context):
     rviz = Node(
         package="rviz2",
         executable="rviz2",
-        arguments=["-d", str(moveit_share / "rviz" / "rm65b.rviz")],
+        arguments=["-d", LaunchConfiguration("rviz_config").perform(context).strip() or
+                   str(moveit_share / "rviz" / ("rm65b_deployed.rviz" if deployed else "rm65b.rviz"))],
         parameters=[
             moveit_config.robot_description,
             moveit_config.robot_description_semantic,
             moveit_config.robot_description_kinematics,
             moveit_config.planning_pipelines,
             moveit_config.joint_limits,
-            {"use_sim_time": True},
+            {"use_sim_time": True, "interface_profile": "deployed" if deployed else "simulation"},
         ],
+        additional_env={"RM65B_INTERFACE_PROFILE": "deployed" if deployed else "simulation"},
         condition=IfCondition(LaunchConfiguration("use_rviz")),
         output="screen",
     )
@@ -269,7 +229,7 @@ def launch_setup(context):
             moveit_config.joint_limits,
             {
                 "use_sim_time": True,
-                "planning_group": "rm65_arm",
+                "planning_group": "rm_group" if deployed else "rm65_arm",
                 "target_topic": "/manipulation/rm65b/target_pose",
                 "planner_id": planner_id,
                 "planning_time": planning_time,
@@ -280,13 +240,14 @@ def launch_setup(context):
         output="screen",
     )
 
+    bridge = Node(package="rm65b_deployment_adapter", executable="deployed_sim_bridge",
+                  parameters=[{"use_sim_time": True}], output="screen") if deployed else None
     return [
         SetEnvironmentVariable(
             "GZ_SIM_RESOURCE_PATH",
             os.pathsep.join(
                 value for value in [
                     str(description_share.parent),
-                    str(gripper_share.parent) if gripper_share else "",
                     # World-local visual assets (for example the ArUco marker
                     # textures) are referenced by filename from SDF files.
                     str(gazebo_share.parent),
@@ -298,11 +259,8 @@ def launch_setup(context):
         clock_bridge,
         robot_state_publisher,
         gazebo_description_publisher,
-        world_to_base,
+        *([] if mobile_base else [world_to_base]),
         spawn_robot,
-        RegisterEventHandler(
-            OnShutdown(on_shutdown=[OpaqueFunction(function=stop_gazebo_once)])
-        ),
         RegisterEventHandler(
             OnProcessExit(
                 target_action=spawn_robot,
@@ -327,7 +285,7 @@ def launch_setup(context):
             OnProcessExit(
                 target_action=controller_activator,
                 on_exit=continue_on_success(
-                    "controller activation", [move_group, rviz, target_executor]
+                    "controller activation", [move_group, rviz, *([bridge] if deployed else [target_executor])]
                 ),
             )
         ),
@@ -338,8 +296,10 @@ def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument("use_rviz", default_value="true"),
+            DeclareLaunchArgument("rviz_config", default_value=""),
             DeclareLaunchArgument("headless", default_value="false"),
-            DeclareLaunchArgument("with_gripper", default_value="false"),
+            DeclareLaunchArgument("with_gripper", default_value="true"),
+            DeclareLaunchArgument("gripper_model", default_value="ctag2f120"),
             DeclareLaunchArgument("pick_place_attachment", default_value="false"),
             DeclareLaunchArgument("physical_grasp", default_value="false"),
             DeclareLaunchArgument("wrist_camera", default_value="true"),
@@ -347,6 +307,7 @@ def generate_launch_description():
             DeclareLaunchArgument("pad_compliance", default_value="false"),
             DeclareLaunchArgument("enable_mtc_execution", default_value="false"),
             DeclareLaunchArgument("world_file", default_value=""),
+            DeclareLaunchArgument("mobile_base", default_value="false"),
             DeclareLaunchArgument("planner_id", default_value="RRTConnectkConfigDefault"),
             DeclareLaunchArgument("planning_time", default_value="5.0"),
             DeclareLaunchArgument("velocity_scaling", default_value="0.15"),

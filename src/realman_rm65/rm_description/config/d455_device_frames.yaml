@@ -1,0 +1,277 @@
+schema_version: 1
+source: records/commissioning-20261111/camera/stream_summary.json
+source_sha256: 98641ee012a1e5a5214f31e744e343e9a1a0c815ffd89ed3ddf5455866a86f36
+housing_source: src/realsense-ros/realsense2_description/urdf/_d455.urdf.xacro
+housing_source_sha256: 3b905cb1382faa477ffe92e3e61a00a05a502238e7bad8fe748f26530b4cf1d9
+scope: Recorded device-internal TF only. Does not validate present Link6 mounting.
+transforms:
+- parent: camera_link
+  child: camera_infra1_frame
+  xyz:
+  - 0.0
+  - -0.0
+  - -0.0
+  rpy:
+  - 0.0
+  - -0.0
+  - 0.0
+  matrix:
+  - - 1.0
+    - 0.0
+    - 0.0
+    - 0.0
+  - - 0.0
+    - 1.0
+    - 0.0
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 1.0
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+- parent: camera_aligned_depth_to_infra1_frame
+  child: camera_infra1_optical_frame
+  xyz:
+  - 0.0
+  - -0.0
+  - -0.0
+  rpy:
+  - -1.5707963267948963
+  - -0.0
+  - -1.5707963267948963
+  matrix:
+  - - 2.220446049250313e-16
+    - 2.220446049250313e-16
+    - 1.0
+    - 0.0
+  - - -1.0
+    - 0.0
+    - 2.220446049250313e-16
+    - -0.0
+  - - 0.0
+    - -1.0
+    - 2.220446049250313e-16
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+- parent: camera_link
+  child: camera_aligned_depth_to_infra1_frame
+  xyz:
+  - 0.0
+  - -0.0
+  - -0.0
+  rpy:
+  - 0.0
+  - -0.0
+  - 0.0
+  matrix:
+  - - 1.0
+    - 0.0
+    - 0.0
+    - 0.0
+  - - 0.0
+    - 1.0
+    - 0.0
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 1.0
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+- parent: camera_link
+  child: camera_infra2_frame
+  xyz:
+  - 0.0
+  - -0.09498567134141922
+  - -0.0
+  rpy:
+  - 0.0
+  - -0.0
+  - 0.0
+  matrix:
+  - - 1.0
+    - 0.0
+    - 0.0
+    - 0.0
+  - - 0.0
+    - 1.0
+    - 0.0
+    - -0.09498567134141922
+  - - 0.0
+    - 0.0
+    - 1.0
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+- parent: camera_infra2_frame
+  child: camera_infra2_optical_frame
+  xyz:
+  - 0.0
+  - -0.0
+  - -0.0
+  rpy:
+  - -1.5707963267948963
+  - -0.0
+  - -1.5707963267948963
+  matrix:
+  - - 2.220446049250313e-16
+    - 2.220446049250313e-16
+    - 1.0
+    - 0.0
+  - - -1.0
+    - 0.0
+    - 2.220446049250313e-16
+    - -0.0
+  - - 0.0
+    - -1.0
+    - 2.220446049250313e-16
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+- parent: camera_link
+  child: camera_depth_frame
+  xyz:
+  - 0.0
+  - -0.0
+  - -0.0
+  rpy:
+  - 0.0
+  - -0.0
+  - 0.0
+  matrix:
+  - - 1.0
+    - 0.0
+    - 0.0
+    - 0.0
+  - - 0.0
+    - 1.0
+    - 0.0
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 1.0
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+- parent: camera_depth_frame
+  child: camera_depth_optical_frame
+  xyz:
+  - 0.0
+  - -0.0
+  - -0.0
+  rpy:
+  - -1.5707963267948963
+  - -0.0
+  - -1.5707963267948963
+  matrix:
+  - - 2.220446049250313e-16
+    - 2.220446049250313e-16
+    - 1.0
+    - 0.0
+  - - -1.0
+    - 0.0
+    - 2.220446049250313e-16
+    - -0.0
+  - - 0.0
+    - -1.0
+    - 2.220446049250313e-16
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+- parent: camera_link
+  child: camera_color_frame
+  xyz:
+  - -0.00031313468934968114
+  - -0.05918299779295921
+  - 7.737507985439152e-05
+  rpy:
+  - 0.002895017773040409
+  - -0.0011849786007530846
+  - 0.001583247469396563
+  matrix:
+  - - 0.999998044577807
+    - -0.0015866706974725642
+    - -0.0011803883512943242
+    - -0.00031313468934968114
+  - - 0.0015832456963723873
+    - 0.9999945506768396
+    - -0.002896886205984197
+    - -0.05918299779295921
+  - - 0.0011849783234336908
+    - 0.002895011696571385
+    - 0.9999951073548559
+    - 7.737507985439152e-05
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+- parent: camera_color_frame
+  child: camera_color_optical_frame
+  xyz:
+  - 0.0
+  - -0.0
+  - -0.0
+  rpy:
+  - -1.5707963267948963
+  - -0.0
+  - -1.5707963267948963
+  matrix:
+  - - 2.220446049250313e-16
+    - 2.220446049250313e-16
+    - 1.0
+    - 0.0
+  - - -1.0
+    - 0.0
+    - 2.220446049250313e-16
+    - -0.0
+  - - 0.0
+    - -1.0
+    - 2.220446049250313e-16
+    - -0.0
+  - - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+  source: records/commissioning-20261111/camera/stream_summary.json
+housing:
+  dimensions:
+  - 0.026
+  - 0.124
+  - 0.029
+  center_xyz:
+  - -0.00845
+  - -0.0475
+  - 0.0
+  mesh_xyz:
+  - 0.0046500000000000005
+  - -0.0475
+  - 0.0
+  mesh_rpy:
+  - 1.5707963267948966
+  - 0.0
+  - 1.5707963267948966
+  mesh: package://rm_description/meshes/d455/d455.stl

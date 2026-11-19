@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "urdf": "src/realman_rm65/rm_description/urdf/rm65b.urdf",
+  "planning_limits": "src/realman_rm65/rm_description/config/rm65b_joint_limits.yaml",
+  "interface_contract": "src/ros2_adapters/rm65b_deployment_adapter/rm65b_deployment_adapter/contract.py",
+  "srdf": "src/realman_rm65/rm_description/config/rm65b.srdf",
+  "rm4d_repo": "/home/ww/rm4d",
+  "seed": 6504,
+  "samples": 1500000,
+  "chunk_size": 5000,
+  "voxel_m": 0.05,
+  "orientation_bins": [
+    24,
+    12,
+    24
+  ],
+  "theta_bins": 36,
+  "representatives": 4,
+  "xy_limits": [
+    -0.65,
+    0.65
+  ],
+  "z_limits": [
+    -0.4,
+    0.9
+  ]
+}

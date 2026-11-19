@@ -1,0 +1,7 @@
+# Controller snapshot: saved read-only query on 2026-11-11.
+# Current hardware must be checked again if its controller settings change.
+d6_m: 0.1668000072
+factory_d6_m: 0.1439999938
+snapshot: controller_dh_20261111.json
+snapshot_sha256: e47abbfaa6b5e1663242a74da4cee6ed90f5ed2db57c5d3564d652a748aa1cb4
+vendor_xacro_sha256: 7ced3180116da8c8ef21d86c0bdf4b48b21192a0f60d8f63d112e8bf68edf3c8

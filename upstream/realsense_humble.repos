@@ -1,0 +1,5 @@
+repositories:
+  realsense-ros:
+    type: git
+    url: https://github.com/realsenseai/realsense-ros.git
+    version: 60c850958d651130fc2cc3d10efb37ff5be93da5

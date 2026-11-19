@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- Stage 3: fixed-joint transport. No object-gripper contact or gravity; Stage 4 restores both. -->
+<!-- FROZEN 2026-10-29: fixed-joint archive, no active entry. No object contact/gravity. -->
 <sdf version="1.9">
   <world name="empty">
     <gravity>0 0 0</gravity>

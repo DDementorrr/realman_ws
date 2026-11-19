@@ -1,0 +1,1 @@
+<package format="3"><name>rm_description</name><version>0.2.0</version><description>RM65原始模型及控制器校准RM65、D455、标准F120统一模型</description><license>Apache-2.0</license><buildtool_depend>ament_cmake</buildtool_depend><exec_depend>xacro</exec_depend><maintainer email="ww@example.com">ww</maintainer><export><build_type>ament_cmake</build_type></export></package>

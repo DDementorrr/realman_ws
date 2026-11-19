@@ -1,0 +1,40 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 250
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    rm_group_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    inspection_base_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+inspection_base_controller:
+  ros__parameters:
+    joints: [inspection_base_x, inspection_base_y, inspection_base_yaw, inspection_base_z]
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    constraints:
+      stopped_velocity_tolerance: 0.015
+      goal_time: 3.0
+      inspection_base_x: {goal: 0.004}
+      inspection_base_y: {goal: 0.004}
+      inspection_base_yaw: {goal: 0.008}
+      inspection_base_z: {goal: 0.006}
+rm_group_controller:
+  ros__parameters:
+    joints:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - joint6
+    command_interfaces:
+    - position
+    state_interfaces:
+    - position
+    - velocity
+    allow_partial_joints_goal: false
+    action_monitor_rate: 20.0
+    constraints:
+      stopped_velocity_tolerance: 0.02
+      goal_time: 1.0
