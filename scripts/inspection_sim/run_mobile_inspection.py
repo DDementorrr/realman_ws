@@ -69,7 +69,7 @@ class MobileInspection(Inspection):
         self.mode = 'map_mobile'
         self.optimization = json.loads(args.optimization_config.read_text())
         self.ik_records = []
-        self.previous_roll_seed = None
+        self.ik_solution_cache = {}
         self.stats['ik_candidates'] = 0
         self.stats['ik_calls_by_stage'] = {}
         self.stats['ik_ms_by_stage'] = {}
@@ -405,6 +405,8 @@ class MobileInspection(Inspection):
     def choose_view(self, mid, views, site, current, *, stage, current_height=None, fixed_height=False, home=None):
         home = self.home if home is None else home
         current_height = float(self.base[3] if current_height is None else current_height)
+        deferred_rolls = {}
+        roll_seeds = {}
         if self.optimization.get('roll_select_mode') == 'pruned':
             grouped_views = {}
             preview_counts = Counter()
@@ -420,6 +422,9 @@ class MobileInspection(Inspection):
             retained = []
             top_k = max(1, int(self.optimization.get('roll_top_k', 2)))
             current_flange = self.fk(current)
+            seed_config = self.optimization.get('seed_pool', {})
+            score_weights = np.asarray(seed_config.get('joint_weights', np.ones(6)), dtype=float)
+            margin_weight = float(seed_config.get('margin_weight', .2))
             for tier, tier_views in grouped_views.items():
                 ranked_rolls = []
                 for view in tier_views:
@@ -429,19 +434,23 @@ class MobileInspection(Inspection):
                         tcp_target = (np.linalg.inv(base_tf(site, height)) @ view['camera'] @
                                       self.camera_flange)
                         hit = bool(self.map.hit(tcp_target))
+                        candidate_seeds = self.seeds(
+                            tcp_target, current, count=seed_config.get('rm4d_top_k', 2))
+                        rm4d_seeds = candidate_seeds[:-2]
+                        seed_score = (min(self.seed_score(seed, current, score_weights, margin_weight)
+                                          for seed in rm4d_seeds) if rm4d_seeds else float('inf'))
                         position_error = np.linalg.norm(tcp_target[:3, 3] - current_flange[:3, 3])
                         angle_error = errors(current_flange, tcp_target)[1]
-                        score = (not hit, position_error + .15 * angle_error)
+                        score = (not bool(rm4d_seeds), seed_score,
+                                 not hit, position_error + .15 * angle_error)
                         if best_score is None or score < best_score:
                             best_score = score
                             map_hit = hit
                     ranked_rolls.append((best_score, view, map_hit))
                 ranked_rolls.sort(key=lambda item: item[0])
-                retained.extend(item[1] for item in ranked_rolls[:top_k])
-                for _, rejected_view, rejected_hit in ranked_rolls[top_k:]:
-                    self.reject(stage, 'roll_top_k_pruned', id=mid, tier=tier,
-                                camera_roll_deg=float(rejected_view['roll_deg']),
-                                rm4d_hit=rejected_hit, retained_top_k=top_k)
+                retained.extend(item[1] for item in ranked_rolls)
+                deferred_rolls[int(tier)] = [
+                    (item[1], item[2]) for item in ranked_rolls[top_k:]]
             views = retained
         stage_counts = Counter()
         stage_started = {}
@@ -485,18 +494,35 @@ class MobileInspection(Inspection):
                         seed_rank=None, timeout_s=.03, ik_success=False, ik_duration_ms=0.,
                         collision_valid=None, cost={}, path_valid=None, selected=False))
                     continue
+                prefilter = self.optimization.get('roll_prefilter', {})
+                if prefilter.get('enabled', False):
+                    rejection = self.roll_prefilter(target, prefilter)
+                    if rejection:
+                        self.reject(stage, rejection, **details)
+                        self.record_ik(dict(view_candidate_id=candidate_id,
+                            camera_roll_deg=float(view['roll_deg']), tcp_target_pose=target,
+                            prefilter_result='rejected:' + rejection, prescore=None,
+                            rm4d_hit=None, rm4d_seed_count=0, seed_source=None, seed_rank=None,
+                            timeout_s=0., ik_success=False, ik_duration_ms=0.,
+                            collision_valid=None, cost={}, path_valid=None, selected=False))
+                        continue
                 dq_limit = (2.0, 2.6, 3.0)[degradation_stage]
                 margin_limit = (.10, .05, .02)[degradation_stage]
                 seed_config = self.optimization.get('seed_pool', {})
                 seed_enabled = seed_config.get('enabled', False)
+                prescore = None
                 hits_before_query = self.stats['map_hits']
                 seeds = self.seeds(target, current,
                                    count=seed_config.get('rm4d_top_k', 2)) if seed_enabled else self.seeds(target, current)
                 map_hit = self.stats['map_hits'] > hits_before_query
                 if seed_enabled:
                     seed_sources = [(seed, 'rm4d') for seed in seeds[:-2]]
-                    if seed_config.get('neighbor_roll') and self.previous_roll_seed is not None:
-                        seed_sources.append((self.previous_roll_seed.copy(), 'neighbor_roll'))
+                    if seed_config.get('neighbor_roll') and roll_seeds.get(int(view['tier'])):
+                        current_roll = float(view['roll_deg'])
+                        _, neighbor_seed = min(
+                            roll_seeds[int(view['tier'])],
+                            key=lambda item: abs((item[0]-current_roll+180.) % 360.-180.))
+                        seed_sources.append((neighbor_seed.copy(), 'neighbor_roll'))
                     if seed_config.get('include_current', True):
                         seed_sources.append((current.copy(), 'current'))
                     if seed_config.get('include_zero', True):
@@ -505,20 +531,35 @@ class MobileInspection(Inspection):
                     source_order = {source: index for index, source in enumerate(priority)}
                     seed_sources.sort(key=lambda item: source_order.get(item[1], len(source_order)))
                     dedup_eps = float(seed_config.get('dedup_eps_rad', .05))
+                    weights = np.asarray(seed_config.get('joint_weights', np.ones(6)), dtype=float)
+                    if weights.shape != (6,) or np.any(weights <= 0):
+                        raise ValueError('seed_pool.joint_weights must contain six positive values')
                     unique_sources = []
                     for seed, source in seed_sources:
-                        if any(np.max(np.abs(seed - old_seed)) <= dedup_eps
+                        seed = self.normalize_seed(seed, current)
+                        if seed is None:
+                            continue
+                        if any(np.linalg.norm((seed - old_seed) * weights) <= dedup_eps
                                for old_seed, _ in unique_sources):
                             continue
                         unique_sources.append((seed, source))
+                    margin_weight = float(seed_config.get('margin_weight', .2))
+                    rm4d_scores = [self.seed_score(seed, current, weights, margin_weight)
+                                   for seed, source in unique_sources if source == 'rm4d']
+                    prescore = min(rm4d_scores) if rm4d_scores else None
+                    unique_sources.sort(key=lambda item: (
+                        source_order.get(item[1], len(source_order)),
+                        self.seed_score(item[0], current, weights, margin_weight)))
                     max_requests = max(1, int(self.optimization.get('max_ik_per_roll', 3)))
                     seed_sources = unique_sources[:max_requests]
                     seed_list = [seed for seed, _ in seed_sources]
                 else:
-                    seed_list = [current, *seeds[:-2], seeds[-1]]
-                    seed_sources = [(seed, 'current' if index == 0 else
-                                     'zero' if index == len(seed_list)-1 else 'rm4d')
-                                     for index, seed in enumerate(seed_list)]
+                    seed_sources = [(self.normalize_seed(seed, current), 'current')]
+                    seed_sources.extend((self.normalize_seed(seed, current), 'rm4d')
+                                        for seed in seeds[:-2])
+                    seed_sources.append((self.normalize_seed(seeds[-1], current), 'zero'))
+                    seed_sources = [(seed, source) for seed, source in seed_sources if seed is not None]
+                    seed_list = [seed for seed, _ in seed_sources]
                 request_timeout = .03
                 if seed_enabled:
                     request_timeout = .03 if map_hit else .02
@@ -537,28 +578,30 @@ class MobileInspection(Inspection):
                         self.stats['ik_ms_by_stage'].get(stage_key, 0.) + request['duration_ms'])
                     entry = dict(view_candidate_id=candidate_id,
                         camera_roll_deg=roll_deg, tcp_target_pose=flange_goal,
-                        prefilter_result='passed', prescore=None, rm4d_hit=map_hit,
+                        prefilter_result='passed', prescore=prescore, rm4d_hit=map_hit,
                         rm4d_seed_count=len(seeds), seed_source=source,
                         seed_rank=request['seed_rank'], timeout_s=request_timeout,
                         ik_success=request['ik_success'], ik_duration_ms=request['duration_ms'],
+                        cache_hit=request.get('cache_hit', False),
                         collision_valid=(False if request['reason'] == 'collision_or_state_invalid'
                                          else True if request['reason'] in ('accepted', 'duplicate_solution')
                                          else None),
                         cost={}, path_valid=None, selected=False,
                         ik_accepted=request['accepted'], ik_reason=request['reason'],
                         seed=request['seed'], solution=request['solution'])
-                    self.ik_records.append(entry)
-                    if self.optimization.get('request_jsonl', True):
-                        with (self.out/'ik_requests.jsonl').open('a') as stream:
-                            stream.write(json.dumps(entry, default=plain)+'\n')
+                    self.record_ik(entry)
                 for joints in self.ik(flange_goal, seed_list,
                                       on_request=record_request, timeout_s=request_timeout,
                                       max_solutions=self.optimization.get('max_solutions_per_roll')
-                                      if seed_enabled else None):
+                                      if seed_enabled else None,
+                                      cache=self.ik_solution_cache if seed_config.get('cache_ik') else None):
                     actual_flange = self.fk(joints)
                     actual_camera = actual_flange @ self.flange_camera
                     solutions.append((joints, actual_camera, actual_flange, roll_deg))
-                    self.previous_roll_seed = joints.copy()
+                    roll_seeds.setdefault(int(view['tier']), []).append((roll_deg, joints.copy()))
+                eligible_solutions = []
+                cost_config = self.optimization.get('cross_roll_selection', {})
+                weights = cost_config.get('weights', {})
                 for joints, camera, flange, roll in solutions:
                     margin = float(np.min(1-np.abs(joints)/np.array([3.1,2.268,2.355,3.1,2.233,6.28])))
                     dq = float(np.max(np.abs(joints-current)))
@@ -576,14 +619,46 @@ class MobileInspection(Inspection):
                     if pe > .001 or ae > np.deg2rad(.5) or not self.valid(joints):
                         self.reject(stage, 'discrete_ik_fk_or_collision', q=joints, **details)
                         continue
+                    singularity = self.singularity_penalty(joints)
+                    cost = dict(joint_distance=dq, joint_margin=1.-margin,
+                                singularity=singularity, clearance_penalty=0.)
+                    total_cost = (float(weights.get('joint_distance', 1.0))*cost['joint_distance'] +
+                                  float(weights.get('joint_margin', .25))*cost['joint_margin'] +
+                                  float(weights.get('singularity', .02))*cost['singularity'] +
+                                  float(weights.get('clearance', 0.))*cost['clearance_penalty'])
+                    eligible_solutions.append((total_cost, joints, camera, flange, roll,
+                                               margin, dq, cost))
+                eligible_solutions.sort(key=lambda item: item[0])
+                for total_cost, joints, camera, flange, roll, margin, dq, cost in eligible_solutions:
                     outbound = self.plan(current, self.joints_goal(joints), .55)
                     if outbound is None or not self.audit(np.vstack([current, self.trajectory_q(outbound)])):
+                        for record in self.ik_records:
+                            if record.get('view_candidate_id') == candidate_id and record.get('solution') is not None and np.allclose(record['solution'], joints):
+                                record['path_valid'] = False
+                                record['cost'] = dict(cost, total=total_cost)
                         self.reject(stage, 'no_valid_arm_outbound_path', q=joints, **details)
                         continue
                     inbound = self.plan(joints, self.joints_goal(home), .55)
                     if inbound is None or not self.audit(np.vstack([joints, self.trajectory_q(inbound)])):
+                        for record in self.ik_records:
+                            if record.get('view_candidate_id') == candidate_id and record.get('solution') is not None and np.allclose(record['solution'], joints):
+                                record['path_valid'] = False
+                                record['cost'] = dict(cost, total=total_cost)
                         self.reject(stage, 'no_valid_arm_home_path', q=joints, **details)
                         continue
+                    for record in self.ik_records:
+                        if record.get('view_candidate_id') == candidate_id:
+                            if record.get('solution') is not None and np.allclose(record['solution'], joints):
+                                record['selected'] = True
+                                record['path_valid'] = True
+                                record['cost'] = dict(cost, total=total_cost)
+                    if self.optimization.get('roll_select_mode') == 'pruned':
+                        for deferred_view, deferred_hit in deferred_rolls.get(int(view['tier']), []):
+                            self.reject(stage, 'roll_top_k_pruned_after_success', id=mid,
+                                        tier=int(view['tier']),
+                                        camera_roll_deg=float(deferred_view['roll_deg']),
+                                        rm4d_hit=deferred_hit,
+                                        retained_top_k=int(self.optimization.get('roll_top_k', 2)))
                     data = dict(view, q=joints, camera_world=camera_world, camera_base=camera,
                                 flange_base=flange, base_height_m=site_height, joint_margin=margin,
                                 camera_roll_deg=float(roll), camera_roll_mode='optical_axis_local',
@@ -593,6 +668,61 @@ class MobileInspection(Inspection):
                 self.reject(stage, 'no_accepted_camera_roll_solution', **details)
         self.reject(stage, 'view_search_limit_or_exhausted', id=mid, station=self.station)
         return None, None
+
+    def singularity_penalty(self, joints):
+        frames = self.model.frames(joints)
+        endpoint = frames[-1][:3, 3]
+        columns = []
+        for index, origin in enumerate(self.model.origins):
+            joint_frame = frames[index] @ origin
+            axis = joint_frame[:3, 2]
+            point = joint_frame[:3, 3]
+            columns.append(np.r_[np.cross(axis, endpoint-point), axis])
+        minimum_singular_value = float(np.linalg.svd(np.column_stack(columns), compute_uv=False)[-1])
+        return 1. / max(minimum_singular_value, 1e-3)
+
+    def normalize_seed(self, seed, current):
+        seed = np.asarray(seed, dtype=float).copy()
+        if seed.shape != (6,) or not np.isfinite(seed).all():
+            return None
+        limits = np.asarray(self.model.limits, dtype=float)
+        for joint in (0, 5):
+            equivalents = [seed[joint] + 2*np.pi*turn for turn in range(-2, 3)]
+            equivalents = [value for value in equivalents
+                           if limits[joint, 0] <= value <= limits[joint, 1]]
+            if not equivalents:
+                return None
+            seed[joint] = min(equivalents, key=lambda value: abs(value-current[joint]))
+        if np.any(seed < limits[:, 0]) or np.any(seed > limits[:, 1]):
+            return None
+        return seed
+
+    def seed_margin(self, seed):
+        limits = np.asarray(self.model.limits, dtype=float)
+        span = limits[:, 1] - limits[:, 0]
+        normalized = np.minimum(seed-limits[:, 0], limits[:, 1]-seed) / span
+        return float(np.min(normalized))
+
+    def seed_score(self, seed, current, weights, margin_weight):
+        joint_distance = float(np.linalg.norm((seed-current) * weights))
+        return joint_distance - margin_weight*self.seed_margin(seed)
+
+    def roll_prefilter(self, target, config):
+        shoulder = np.asarray(self.model.origins[0][:3, 3], dtype=float)
+        lengths = np.linalg.norm([origin[:3, 3] for origin in self.model.origins[1:]], axis=1)
+        outer_radius = float(np.sum(lengths))
+        inner_radius = max(0., float(np.max(lengths) - (np.sum(lengths)-np.max(lengths))))
+        distance = float(np.linalg.norm(target[:3, 3] - shoulder))
+        if config.get('reach_shell', False) and not inner_radius <= distance <= outer_radius:
+            return 'reach_shell'
+        if config.get('safe_height', False) and target[2, 3] < float(config.get('safe_height_m', .12)):
+            return 'safe_height'
+        if config.get('chassis_envelope', False):
+            clearance = float(config.get('chassis_clearance_m', .02))
+            half = FOOTPRINT/2 + clearance
+            if abs(target[0, 3]) <= half[0] and abs(target[1, 3]) <= half[1]:
+                return 'chassis_envelope'
+        return None
 
     def select_station(self, start):
         view_sets = {mid: list(self.view_tiers(obs)) for mid, obs in sorted(self.known.items())}
@@ -926,36 +1056,66 @@ class MobileInspection(Inspection):
             self.report['rejection_counts'] = self.reasons
             self.report['search_statistics'] = self.stats
             self.report['ik_request_summary'] = self.ik_request_summary()
+            if self.optimization.get('request_jsonl', True):
+                (self.out/'ik_requests.jsonl').write_text(''.join(
+                    json.dumps(record, default=plain)+'\n' for record in self.ik_records))
             self.write('summary.json', self.report)
 
     def record_ik(self, entry):
         self.ik_records.append(entry)
-        if self.optimization.get('request_jsonl', True):
-            with (self.out/'ik_requests.jsonl').open('a') as stream:
-                stream.write(json.dumps(entry, default=plain)+'\n')
 
     def ik_request_summary(self):
         by_roll = {}
         by_seed = {}
+        prefilter_rejections = Counter()
         for record in self.ik_records:
             roll = str(record.get('camera_roll_deg'))
-            group = by_roll.setdefault(roll, dict(requests=0, successes=0, total_ms=0.))
-            if record.get('seed_rank') is None:
+            group = by_roll.setdefault(roll, dict(candidates=0, requests=0, ik_successes=0,
+                                                  collision_valid=0, selected=0, total_ms=0.,
+                                                  successful_ms=0., failed_ms=0.,
+                                                  prefilter_rejections={}))
+            group['candidates'] += 1
+            group['selected'] += int(bool(record.get('selected')))
+            rejection = record.get('prefilter_result', '')
+            if rejection.startswith('rejected:'):
+                reason = rejection.split(':', 1)[1]
+                group['prefilter_rejections'][reason] = (
+                    group['prefilter_rejections'].get(reason, 0) + 1)
+                prefilter_rejections[reason] += 1
+            if record.get('seed_rank') is None or record.get('cache_hit'):
                 continue
             group['requests'] += 1
-            group['successes'] += int(record.get('ik_success', False))
-            group['total_ms'] += float(record.get('ik_duration_ms', 0.))
+            successful = bool(record.get('ik_success'))
+            group['ik_successes'] += int(successful)
+            group['collision_valid'] += int(record.get('collision_valid') is True)
+            duration = float(record.get('ik_duration_ms', 0.))
+            group['total_ms'] += duration
+            group['successful_ms' if successful else 'failed_ms'] += duration
             seed_key = f"{record.get('seed_source')}:{record.get('seed_rank')}"
             seed_group = by_seed.setdefault(seed_key, dict(requests=0, successes=0, total_ms=0.))
             seed_group['requests'] += 1
-            seed_group['successes'] += int(record.get('ik_success', False))
-            seed_group['total_ms'] += float(record.get('ik_duration_ms', 0.))
-        request_count = sum(record.get('seed_rank') is not None for record in self.ik_records)
+            seed_group['successes'] += int(successful)
+            seed_group['total_ms'] += duration
+        for group in by_roll.values():
+            requests = group['requests']
+            successes = group['ik_successes']
+            group['ik_success_rate'] = successes / requests if requests else None
+            group['mean_success_ms'] = group['successful_ms'] / successes if successes else None
+            failures = requests - successes
+            group['mean_failure_ms'] = group['failed_ms'] / failures if failures else None
+        for group in by_seed.values():
+            group['success_rate'] = group['successes'] / group['requests'] if group['requests'] else None
+        request_count = sum(record.get('seed_rank') is not None and not record.get('cache_hit')
+                            for record in self.ik_records)
+        cache_hits = sum(bool(record.get('cache_hit')) for record in self.ik_records)
         total_ik_ms = sum(float(record.get('ik_duration_ms', 0.)) for record in self.ik_records
-                          if record.get('seed_rank') is not None)
+                          if record.get('seed_rank') is not None and not record.get('cache_hit'))
         return dict(candidate_records=len(self.ik_records), by_camera_roll=by_roll,
                     by_seed_source_and_rank=by_seed,
-                    requests=request_count, total_ik_ms=total_ik_ms)
+                    prefilter_rejections=prefilter_rejections,
+                    selected_rolls=[record.get('camera_roll_deg') for record in self.ik_records
+                                    if record.get('selected')],
+                    requests=request_count, cache_hits=cache_hits, total_ik_ms=total_ik_ms)
 
 
 def main():

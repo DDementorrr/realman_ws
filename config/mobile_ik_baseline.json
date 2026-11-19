@@ -13,7 +13,7 @@
     "margin_weight": 0.2,
     "miss_timeout_s": 0.02,
     "hit_timeout_s": 0.05,
-    "cache_ik": true
+    "cache_ik": false
   },
   "roll_prefilter": {
     "enabled": false,

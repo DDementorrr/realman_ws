@@ -28,6 +28,25 @@ python3 -m venv --system-site-packages .venv-reachability
 
 RM4D 本地源码 commit 为 `970aa03227685e755ac82949cb292db0d8524d29`。若换路径，先改配置的 `rm4d_repo` 并安装该路径；运行时会核对实际导入路径。SDK 对照检查另外需要现有 `g++`、`strace` 和官方 x86_64 算法库。
 
+## 移动巡检地图构建记录
+
+移动巡检使用的 RM4D 源码仓库为 `https://github.com/mrudorfer/rm4d.git`，构建时检出的 commit 为 `970aa03227685e755ac82949cb292db0d8524d29`。仓库链接、commit、采样参数和机器人模型输入记录在 `config/reachability_rm65_controller_1p5m.json`。重新构建 150 万次采样的地图时执行：
+
+```bash
+cd /home/ww/realman_ws
+.venv-reachability/bin/python scripts/reachability/run.py \
+  --config config/reachability_rm65_controller_1p5m.json \
+  --out data/reachability/mobile-rm65-1p5m-20261120 sample
+.venv-reachability/bin/python scripts/reachability/run.py \
+  --config config/reachability_rm65_controller_1p5m.json \
+  --out data/reachability/mobile-rm65-1p5m-20261120 verify --full
+.venv-reachability/bin/python scripts/reachability/run.py \
+  --config config/reachability_rm65_controller_1p5m.json \
+  --out data/reachability/mobile-rm65-1p5m-20261120 index
+```
+
+采样数、seed、分块大小、位置/姿态分辨率及 RM4D cell 参数以配置文件为准。`data/reachability/` 中的样本分片、索引和统计文件是离线运行输出，不纳入 Git。提交配置、构建入口和本节仓库来源记录即可复建地图。
+
 ## 小图构建、查询和可视化
 
 以下默认配置 `config/smoke.json` 是 2,000 个尝试样本，seed=6504，每块 500，5 cm 位置格、RPY 各 15°、RM4D theta 5°，每格最多 4 个关节空间分散的代表构型。**样本预算包括碰撞样本**，不会无限重采直至凑够无碰撞数量。两种地图共用同一批无碰撞样本。

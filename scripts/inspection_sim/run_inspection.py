@@ -341,9 +341,30 @@ class Inspection:
         tick=time.perf_counter();res=self.call(self.clients['plan'],r,seconds+5).motion_plan_response
         self.stats['planning_ms']+=(time.perf_counter()-tick)*1000;self.stats['planning_calls']+=1
         return res.trajectory if res.error_code.val==1 and res.trajectory.joint_trajectory.points else None
-    def ik(self,T,seeds,on_request=None,timeout_s=.03,max_solutions=None):
+    def ik(self,T,seeds,on_request=None,timeout_s=.03,max_solutions=None,cache=None):
         sols=[]
         for seed_rank,seed in enumerate(seeds):
+            cache_key = None
+            if cache is not None:
+                target_pose = np.r_[T[:3,3], Rotation.from_matrix(T[:3,:3]).as_quat()]
+                cache_key = (tuple(np.round(target_pose[:3],3)),
+                             tuple(np.round(target_pose[3:],3)),
+                             tuple(np.round(seed,4)))
+                cached = cache.get(cache_key)
+                if cached is not None:
+                    q = cached.copy()
+                    accepted = (np.allclose(self.fk(q),T,atol=1e-3) and self.valid(q) and
+                                not any(np.max(np.abs(q-old))<=.05 for old in sols))
+                    reason = 'cache_hit' if accepted else 'cached_solution_rejected'
+                    if accepted:
+                        sols.append(q)
+                    if on_request is not None:
+                        on_request(dict(seed_rank=seed_rank,seed=seed,ik_success=accepted,
+                            accepted=accepted,reason=reason,duration_ms=0.,solution=q,
+                            cache_hit=True))
+                    if accepted and max_solutions is not None and len(sols) >= max_solutions:
+                        break
+                    continue
             r=GetPositionIK.Request();ik=r.ik_request;ik.group_name='rm_group';ik.ik_link_name='Link6'
             ik.pose_stamped=PoseStamped();ik.pose_stamped.header.frame_id='base_link';ik.pose_stamped.pose=pose(T)
             ik.robot_state=robot_state(seed);ik.avoid_collisions=True
@@ -363,10 +384,12 @@ class Inspection:
                     reason='duplicate_solution'
                 else:
                     sols.append(q);accepted=True;reason='accepted'
+                    if cache is not None:
+                        cache[cache_key] = q.copy()
             if on_request is not None:
                 on_request(dict(seed_rank=seed_rank,seed=seed,ik_success=res.error_code.val==1,
                                 accepted=accepted,reason=reason,duration_ms=duration_ms,
-                                solution=q))
+                                solution=q,cache_hit=False))
             if accepted and max_solutions is not None and len(sols) >= max_solutions:
                 break
         return sols
