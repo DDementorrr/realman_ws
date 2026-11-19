@@ -69,6 +69,8 @@ class MobileInspection(Inspection):
         self.mode = 'map_mobile'
         self.optimization = json.loads(args.optimization_config.read_text())
         self.ik_records = []
+        self.previous_roll_seed = None
+        self.stats['ik_candidates'] = 0
         self.stats['ik_calls_by_stage'] = {}
         self.stats['ik_ms_by_stage'] = {}
         self.stats['planned_views'] = {}
@@ -403,6 +405,44 @@ class MobileInspection(Inspection):
     def choose_view(self, mid, views, site, current, *, stage, current_height=None, fixed_height=False, home=None):
         home = self.home if home is None else home
         current_height = float(self.base[3] if current_height is None else current_height)
+        if self.optimization.get('roll_select_mode') == 'pruned':
+            grouped_views = {}
+            preview_counts = Counter()
+            preview_limits = {0: min(self.args.max_views, 20),
+                              1: self.args.max_views, 2: self.args.max_views}
+            for view in views:
+                degradation_stage = int(view['degradation_stage'])
+                if preview_counts[degradation_stage] >= preview_limits.get(
+                        degradation_stage, self.args.max_views):
+                    continue
+                preview_counts[degradation_stage] += 1
+                grouped_views.setdefault(int(view['tier']), []).append(view)
+            retained = []
+            top_k = max(1, int(self.optimization.get('roll_top_k', 2)))
+            current_flange = self.fk(current)
+            for tier, tier_views in grouped_views.items():
+                ranked_rolls = []
+                for view in tier_views:
+                    best_score = None
+                    map_hit = False
+                    for height in self.height_candidates:
+                        tcp_target = (np.linalg.inv(base_tf(site, height)) @ view['camera'] @
+                                      self.camera_flange)
+                        hit = bool(self.map.hit(tcp_target))
+                        position_error = np.linalg.norm(tcp_target[:3, 3] - current_flange[:3, 3])
+                        angle_error = errors(current_flange, tcp_target)[1]
+                        score = (not hit, position_error + .15 * angle_error)
+                        if best_score is None or score < best_score:
+                            best_score = score
+                            map_hit = hit
+                    ranked_rolls.append((best_score, view, map_hit))
+                ranked_rolls.sort(key=lambda item: item[0])
+                retained.extend(item[1] for item in ranked_rolls[:top_k])
+                for _, rejected_view, rejected_hit in ranked_rolls[top_k:]:
+                    self.reject(stage, 'roll_top_k_pruned', id=mid, tier=tier,
+                                camera_roll_deg=float(rejected_view['roll_deg']),
+                                rm4d_hit=rejected_hit, retained_top_k=top_k)
+            views = retained
         stage_counts = Counter()
         stage_started = {}
         stage_view_limit = {0: min(self.args.max_views, 20), 1: self.args.max_views,
@@ -447,29 +487,59 @@ class MobileInspection(Inspection):
                     continue
                 dq_limit = (2.0, 2.6, 3.0)[degradation_stage]
                 margin_limit = (.10, .05, .02)[degradation_stage]
+                seed_config = self.optimization.get('seed_pool', {})
+                seed_enabled = seed_config.get('enabled', False)
                 hits_before_query = self.stats['map_hits']
-                seeds = self.seeds(target, current)
+                seeds = self.seeds(target, current,
+                                   count=seed_config.get('rm4d_top_k', 2)) if seed_enabled else self.seeds(target, current)
                 map_hit = self.stats['map_hits'] > hits_before_query
-                seed_list = [current, *seeds[:-2], seeds[-1]]
-                tick = time.perf_counter()
-                self.stats['ik_calls'] += 1
+                if seed_enabled:
+                    seed_sources = [(seed, 'rm4d') for seed in seeds[:-2]]
+                    if seed_config.get('neighbor_roll') and self.previous_roll_seed is not None:
+                        seed_sources.append((self.previous_roll_seed.copy(), 'neighbor_roll'))
+                    if seed_config.get('include_current', True):
+                        seed_sources.append((current.copy(), 'current'))
+                    if seed_config.get('include_zero', True):
+                        seed_sources.append((np.zeros(6), 'zero'))
+                    priority = seed_config.get('source_priority', [])
+                    source_order = {source: index for index, source in enumerate(priority)}
+                    seed_sources.sort(key=lambda item: source_order.get(item[1], len(source_order)))
+                    dedup_eps = float(seed_config.get('dedup_eps_rad', .05))
+                    unique_sources = []
+                    for seed, source in seed_sources:
+                        if any(np.max(np.abs(seed - old_seed)) <= dedup_eps
+                               for old_seed, _ in unique_sources):
+                            continue
+                        unique_sources.append((seed, source))
+                    max_requests = max(1, int(self.optimization.get('max_ik_per_roll', 3)))
+                    seed_sources = unique_sources[:max_requests]
+                    seed_list = [seed for seed, _ in seed_sources]
+                else:
+                    seed_list = [current, *seeds[:-2], seeds[-1]]
+                    seed_sources = [(seed, 'current' if index == 0 else
+                                     'zero' if index == len(seed_list)-1 else 'rm4d')
+                                     for index, seed in enumerate(seed_list)]
+                request_timeout = .03
+                if seed_enabled:
+                    request_timeout = .03 if map_hit else .02
+                    request_timeout = float(seed_config.get(
+                        'hit_timeout_s' if map_hit else 'miss_timeout_s', request_timeout))
+                self.stats['ik_candidates'] += 1
                 stage_key = str(degradation_stage)
-                self.stats['ik_calls_by_stage'][stage_key] = self.stats['ik_calls_by_stage'].get(stage_key, 0) + 1
                 solutions = []
                 roll_deg = float(view['roll_deg'])
                 flange_goal = camera_goal @ self.camera_flange
                 def record_request(request):
-                    if request['seed_rank'] == 0:
-                        source = 'current'
-                    elif request['seed_rank'] == len(seed_list)-1:
-                        source = 'zero'
-                    else:
-                        source = 'rm4d'
+                    source = seed_sources[request['seed_rank']][1]
+                    self.stats['ik_calls_by_stage'][stage_key] = (
+                        self.stats['ik_calls_by_stage'].get(stage_key, 0) + 1)
+                    self.stats['ik_ms_by_stage'][stage_key] = (
+                        self.stats['ik_ms_by_stage'].get(stage_key, 0.) + request['duration_ms'])
                     entry = dict(view_candidate_id=candidate_id,
                         camera_roll_deg=roll_deg, tcp_target_pose=flange_goal,
                         prefilter_result='passed', prescore=None, rm4d_hit=map_hit,
                         rm4d_seed_count=len(seeds), seed_source=source,
-                        seed_rank=request['seed_rank'], timeout_s=.03,
+                        seed_rank=request['seed_rank'], timeout_s=request_timeout,
                         ik_success=request['ik_success'], ik_duration_ms=request['duration_ms'],
                         collision_valid=(False if request['reason'] == 'collision_or_state_invalid'
                                          else True if request['reason'] in ('accepted', 'duplicate_solution')
@@ -482,13 +552,13 @@ class MobileInspection(Inspection):
                         with (self.out/'ik_requests.jsonl').open('a') as stream:
                             stream.write(json.dumps(entry, default=plain)+'\n')
                 for joints in self.ik(flange_goal, seed_list,
-                                      on_request=record_request if self.optimization.get('request_jsonl', True) else None):
+                                      on_request=record_request, timeout_s=request_timeout,
+                                      max_solutions=self.optimization.get('max_solutions_per_roll')
+                                      if seed_enabled else None):
                     actual_flange = self.fk(joints)
                     actual_camera = actual_flange @ self.flange_camera
                     solutions.append((joints, actual_camera, actual_flange, roll_deg))
-                elapsed_ik_ms = (time.perf_counter()-tick)*1000
-                self.stats['ik_ms'] += elapsed_ik_ms
-                self.stats['ik_ms_by_stage'][stage_key] = self.stats['ik_ms_by_stage'].get(stage_key, 0.) + elapsed_ik_ms
+                    self.previous_roll_seed = joints.copy()
                 for joints, camera, flange, roll in solutions:
                     margin = float(np.min(1-np.abs(joints)/np.array([3.1,2.268,2.355,3.1,2.233,6.28])))
                     dq = float(np.max(np.abs(joints-current)))

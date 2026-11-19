@@ -10,10 +10,10 @@ if [[ "$(uname -r)" == *microsoft* ]]; then
 fi
 
 usage() {
-  echo 'Usage: bash scripts/inspection_sim/run_mobile_visual.sh {case1|case2|case3|case4} NEW_OUTPUT [MAP_DATA]' >&2
+  echo 'Usage: bash scripts/inspection_sim/run_mobile_visual.sh {case1|case2|case3|case4} NEW_OUTPUT [MAP_DATA] [IK_CONFIG]' >&2
   exit 1
 }
-[[ $# -ge 2 && $# -le 3 ]] || usage
+[[ $# -ge 2 && $# -le 4 ]] || usage
 case "$1" in
   case1) point_seed=20261112; domain_seed=3; count=5; extra=() ;;
   case2) point_seed=20261113; domain_seed=12; count=4; extra=() ;;
@@ -24,10 +24,12 @@ esac
 [[ "$ROS_DOMAIN_ID" == 86 ]] || { echo 'ROS_DOMAIN_ID must be 86' >&2; exit 1; }
 [[ ! -e "$2" ]] || { echo "Output already exists: $2" >&2; exit 1; }
 map_data="${3:-data/reachability/mobile-rm65-20261118}"
+ik_config="${4:-config/mobile_ik_baseline.json}"
 [[ -f "$map_data/rm4d.npz" && -f "$map_data/manifest.json" ]] || {
   echo "Missing RM4D map: $map_data" >&2
   exit 1
 }
+[[ -f "$ik_config" ]] || { echo "Missing IK config: $ik_config" >&2; exit 1; }
 
 folder="$(realpath "$2")"
 mkdir -p "$folder"
@@ -97,7 +99,8 @@ set +e
 (
   .venv-reachability/bin/python scripts/inspection_sim/run_mobile_inspection.py \
     --collision-map "$folder/scene/collision_map.json" --map-data "$map_data" \
-    --count "$count" --output "$folder/run" 2>&1 | tee "$folder/task.log"
+    --count "$count" --output "$folder/run" --optimization-config "$ik_config" \
+    2>&1 | tee "$folder/task.log"
   exit "${PIPESTATUS[0]}"
 ) &
 task_pid=$!

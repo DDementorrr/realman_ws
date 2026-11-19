@@ -341,12 +341,13 @@ class Inspection:
         tick=time.perf_counter();res=self.call(self.clients['plan'],r,seconds+5).motion_plan_response
         self.stats['planning_ms']+=(time.perf_counter()-tick)*1000;self.stats['planning_calls']+=1
         return res.trajectory if res.error_code.val==1 and res.trajectory.joint_trajectory.points else None
-    def ik(self,T,seeds,on_request=None):
+    def ik(self,T,seeds,on_request=None,timeout_s=.03,max_solutions=None):
         sols=[]
         for seed_rank,seed in enumerate(seeds):
             r=GetPositionIK.Request();ik=r.ik_request;ik.group_name='rm_group';ik.ik_link_name='Link6'
             ik.pose_stamped=PoseStamped();ik.pose_stamped.header.frame_id='base_link';ik.pose_stamped.pose=pose(T)
-            ik.robot_state=robot_state(seed);ik.avoid_collisions=True;ik.timeout.nanosec=30_000_000
+            ik.robot_state=robot_state(seed);ik.avoid_collisions=True
+            ik.timeout.sec=int(timeout_s);ik.timeout.nanosec=round((timeout_s-int(timeout_s))*1e9)
             tick=time.perf_counter();res=self.call(self.clients['ik'],r,2.)
             duration_ms=(time.perf_counter()-tick)*1000
             self.stats['ik_calls']+=1;self.stats['ik_ms']+=duration_ms
@@ -366,16 +367,18 @@ class Inspection:
                 on_request(dict(seed_rank=seed_rank,seed=seed,ik_success=res.error_code.val==1,
                                 accepted=accepted,reason=reason,duration_ms=duration_ms,
                                 solution=q))
+            if accepted and max_solutions is not None and len(sols) >= max_solutions:
+                break
         return sols
-    def seeds(self,T,current):
+    def seeds(self,T,current,count=4):
         fallback=[current,np.zeros(6)]
         if not self.mode.startswith('map_'): return fallback
         tick=time.perf_counter();self.stats['map_queries']+=1;self.stats['map_hits']+=int(self.map.hit(T))
         picked=[]
-        for q in self.map.seeds(T,16):
+        for q in self.map.seeds(T,max(16,count*4)):
             pe,ae=errors(self.map.model.fk(q),T)
             if pe<=.10 and ae<=np.deg2rad(45) and all(np.max(np.abs(q-v))>.15 for v in picked): picked.append(q)
-            if len(picked)==4: break
+            if len(picked)==count: break
         self.stats['map_seeds']+=len(picked);self.stats['map_ms']+=(time.perf_counter()-tick)*1000
         # 地图空格为未知，始终保留当前姿态和零位初值兜底。
         return [*picked,*fallback]
