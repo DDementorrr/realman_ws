@@ -433,9 +433,10 @@ class MobileInspection(Inspection):
                     for height in self.height_candidates:
                         tcp_target = (np.linalg.inv(base_tf(site, height)) @ view['camera'] @
                                       self.camera_flange)
-                        hit = bool(self.map.hit(tcp_target))
+                        hits_before_query = self.stats['map_hits']
                         candidate_seeds = self.seeds(
                             tcp_target, current, count=seed_config.get('rm4d_top_k', 2))
+                        hit = self.stats['map_hits'] > hits_before_query
                         rm4d_seeds = candidate_seeds[:-2]
                         seed_score = (min(self.seed_score(seed, current, score_weights, margin_weight)
                                           for seed in rm4d_seeds) if rm4d_seeds else float('inf'))
@@ -1073,9 +1074,13 @@ class MobileInspection(Inspection):
             group = by_roll.setdefault(roll, dict(candidates=0, requests=0, ik_successes=0,
                                                   collision_valid=0, selected=0, total_ms=0.,
                                                   successful_ms=0., failed_ms=0.,
-                                                  prefilter_rejections={}))
-            group['candidates'] += 1
-            group['selected'] += int(bool(record.get('selected')))
+                                                  prefilter_rejections={},
+                                                  candidate_ids=set(), selected_candidate_ids=set()))
+            candidate_id = record.get('view_candidate_id')
+            if candidate_id is not None:
+                group['candidate_ids'].add(candidate_id)
+                if record.get('selected'):
+                    group['selected_candidate_ids'].add(candidate_id)
             rejection = record.get('prefilter_result', '')
             if rejection.startswith('rejected:'):
                 reason = rejection.split(':', 1)[1]
@@ -1097,6 +1102,8 @@ class MobileInspection(Inspection):
             seed_group['successes'] += int(successful)
             seed_group['total_ms'] += duration
         for group in by_roll.values():
+            group['candidates'] = len(group.pop('candidate_ids'))
+            group['selected'] = len(group.pop('selected_candidate_ids'))
             requests = group['requests']
             successes = group['ik_successes']
             group['ik_success_rate'] = successes / requests if requests else None
@@ -1114,7 +1121,7 @@ class MobileInspection(Inspection):
                     by_seed_source_and_rank=by_seed,
                     prefilter_rejections=prefilter_rejections,
                     selected_rolls=[record.get('camera_roll_deg') for record in self.ik_records
-                                    if record.get('selected')],
+                                    if record.get('selected') and record.get('seed_rank') is not None],
                     requests=request_count, cache_hits=cache_hits, total_ik_ms=total_ik_ms)
 
 
