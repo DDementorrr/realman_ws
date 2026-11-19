@@ -142,6 +142,33 @@ class ObstaclesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'must not replace'):
             generate_world(GAZEBO/'worlds/rm65b_pick_place_fixed.sdf', path, MOUNT, self.root/'bad.sdf')
 
+    def test_visual_fixture_uses_base_frame_without_becoming_an_observation(self):
+        task = ADAPTERS/'pick_place_demo/config/vision_scene.yaml'
+        geometry, manifest = generate_scene(BENCH, task, MOUNT,
+            config_from(CONFIG, obstacle_mode='random', obstacle_seed=42), self.root/'visual')
+        self.assertFalse(manifest['task']['publish_known_object'])
+        self.assertEqual(manifest['task']['object_size'], [.05, .07, .22])
+        output = generate_world(GAZEBO/'worlds/rm65b_pick_place_physical.sdf',
+                                geometry, MOUNT, self.root/'physical.sdf')
+        world = ET.parse(output).find('world')
+        self.assertNotEqual(world.findtext('gravity'), '0 0 0')
+        target = world.find("model[@name='pick_object']/link")
+        self.assertIsNotNone(target.find('collision'))
+        self.assertNotEqual(target.findtext('gravity'), 'false')
+        self.assertIsNotNone(target.find("visual[@name='aruco_side_id1']"))
+
+    def test_rgbd_obstacle_fixture_keeps_target_fiducials_and_physical_collision(self):
+        from pick_place_sim.workbench_world import prepare_rgbd_fixture
+        output = self.root/'rgbd.sdf'
+        output.write_bytes((GAZEBO/'worlds/rm65b_pick_place_physical.sdf').read_bytes())
+        report = prepare_rgbd_fixture(output, preserve_target_markers=True)
+        world = ET.parse(output).find('world')
+        target = world.find("model[@name='pick_object']/link")
+        self.assertIsNotNone(target.find("visual[@name='aruco_side_id1']"))
+        self.assertIsNotNone(target.find('collision'))
+        self.assertEqual(world.findall("model[@name='place_zone']/link/visual"), [])
+        self.assertFalse(report['collision_geometry_changed'])
+
 
 if __name__ == '__main__':
     unittest.main()

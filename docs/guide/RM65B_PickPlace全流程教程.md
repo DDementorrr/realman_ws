@@ -2,6 +2,8 @@
 
 本文用于在有图形桌面上复现完整流程、直接观察 Gazebo/RViz 中的运动，并验证 RGB-D 与视觉定位接口。所有终端都应在 `/home/ww/realman_ws` 下操作。
 
+> 2026-10-30：仅已知目标与固定附着模式冻结；单桌、U 型工作台和固定/随机障碍均可使用视觉目标＋物理接触入口，命令见 [README](../../README.md)。失败帧不输出坐标，面板短时保留最近观测，持续失效超过 1.5—2 秒才清空；任务采样仍拒绝失效/过期识别。旧阶段 1—5 独立已知目标启动命令只作历史记录。
+
 ## 0. 先加载统一环境
 
 阶段 2/3/4/5/6 都依赖本地 Humble MTC 二进制前缀。未加载该前缀时，常见现象是：
@@ -107,27 +109,25 @@ ros2 service call /pick_place/execute std_srvs/srv/Trigger '{}'
 
 如果日志出现 `Object slipped in the gripper`，这是物理抓取失败，不是 MTC 规划失败。先用阶段 3 验证上层任务和控制器，再调整 `grip_target`、物体质量/摩擦或运动速度。
 
-阶段 6 可以直接执行视觉定位驱动的抓取任务：ArUco 节点发布 `/object_pose`，MTC 订阅该位姿并生成任务，执行节点在收到完整解后可以自动执行或等待手动触发。但 `verify_pick_place_stage6.py` 只验证视觉位姿和 PlanningScene 同步，不证明抓取、搬运、放置已经成功。阶段 6 默认是 `auto_execute:=true`、真实接触抓取；首次验收建议关闭自动执行，并用固定附着把定位/MTC/控制器链路与接触摩擦问题分开：
+视觉入口默认 `auto_execute:=false`、物理接触抓取，先自动运行观察动作：
 
 ```bash
 ros2 launch pick_place_sim vision_pick_place.launch.py \
   headless:=false use_rviz:=true auto_execute:=false \
-  world_file:=/home/ww/realman_ws/install/robot_gazebo/share/robot_gazebo/worlds/rm65b_pick_place_physical.sdf \
-  pick_place_attachment:=true physical_grasp:=false physical_contact:=false
+  pick_place_attachment:=false physical_grasp:=true physical_contact:=true
 ```
 
-该命令打开 Gazebo GUI 和 RViz。相机识别到 marker 后会持续发布位姿并更新 PlanningScene；MTC 在拿到目标位姿和放置位姿后规划。确认 `plan_ready` 为 `true`、阶段 6 验证脚本通过且 Gazebo 中目标位置合理后，在终端 2 手动启动动作：
+ArUco 节点根据 RGB-D 图像和图像时刻 TF 连续发布 `/perception/object_pose_live`；识别丢失时停止发布。启动规划或点击“重新规划抓放”时，通过 `/perception/capture_target` 采样新鲜观测，写入 `/object_pose` 和场景。任务快照在该轮规划/执行期间保持稳定，不需要每次结束整套 launch。机械臂换起点后停稳，确认 marker 仍可见，再点击重新规划即可；`/pick_place/reset` 本身不重新识别或规划。
 
 ```bash
+ros2 topic echo /perception/object_pose_live --once
+ros2 service call /pick_place/replan std_srvs/srv/Trigger '{}'
+ros2 topic echo /pick_place/plan_ready --once --qos-durability transient_local
+# 确认 ready=true，且已启动覆盖搬运过程的接触检查后：
 ros2 service call /pick_place/execute std_srvs/srv/Trigger '{}'
-ros2 topic echo /pick_place/execution_status
-ros2 topic echo /pick_place/execution_success
-python3 scripts/verify_pick_place_stage3.py
 ```
 
-阶段 3 verifier 使用 `/place_pose` 中的目标，检查执行成功、Gazebo 最终放置误差不超过 4 cm，以及 Gazebo 和 PlanningScene 均已解除附着；它不依赖专用场景路径，可用于这里的视觉固定附着回归。不要把 `verify_pick_place_stage6.py` 的 PASS 当作动作成功。确认固定附着全流程后，再以 `pick_place_attachment:=false physical_grasp:=true physical_contact:=true` 测真实接触；接触失败需要结合实际接触、位姿和执行日志诊断。
-
-注意：视觉节点收到 `/pick_place/plan_ready=true` 后冻结当前检测位姿，避免执行中目标估计变化导致场景与已规划轨迹不一致。因此一次执行后如需再次从新图像定位并执行，先结束整套 launch，再重新启动；仅调用 `/pick_place/reset` 不会解除视觉节点的冻结状态。
+`verify_pick_place_stage6.py` 只检查视觉位姿精度和 PlanningScene 同步；物理搬运还须按下文 7.1 运行 `verify_pick_place_stage4.py`。固定附着基线已冻结，障碍入口改用视觉目标与物理接触；历史验收不证明视觉识别或接触抓取。启动方式对照见 [当前工作流说明](RM65B仿真工作流与接口说明.md#当前启用与冻结范围)。
 
 ## 3. RGB-D 相机接口和图像观察
 
@@ -184,8 +184,8 @@ ros2 launch pick_place_sim vision_pick_place.launch.py \
 2. 从深度图像读取 marker 中心深度；
 3. 使用 `CameraInfo` 内参反投影到相机光学坐标系；
 4. 用 TF 将点变换到 `base_link`；
-5. 减去物体高度的一半得到物体中心；
-6. 发布 `/object_pose`，并通过 `ApplyPlanningScene` 更新 `pick_object`；
+5. 加上配置的 marker 到物体中心偏移（当前为已知直立物体）；
+6. 有效识别时发布 `/perception/object_pose_live`，失效时停止坐标并发布 `target_visible=false`；规划采样才写 `/object_pose` 与碰撞观测，公共 SceneSync 写入 PlanningScene；
 7. MTC 只消费 `/object_pose` 和 `/place_pose`，不依赖 ArUco 实现细节。
 
 ### 4.1 分步验证视觉数据链
@@ -314,13 +314,13 @@ ros2 topic echo /joint_states
 
 如果看到 `New publisher discovered ... incompatible QoS ... DURABILITY`，先用 `ros2 topic info -v /object_pose` 查看发布者。当前已知场景和视觉节点统一使用 reliable + transient-local；如果仍有旧进程残留，应先关闭旧的 ROS 2/Gazebo 进程后重新启动。
 
-## 6. 推荐的全流程验收顺序
+## 6. 当前推荐验收顺序
 
-1. 先用阶段 3 + `headless:=false` 验证能在 Gazebo/RViz 中看到完整动作，并通过 `verify_pick_place_stage3.py`。
-2. 再用阶段 4 验证真实接触和重复抓取；物理滑落只归类为接触参数问题。
-3. 启动阶段 5，先在 `rqt_image_view` 中确认彩色/深度画面，再运行 `verify_pick_place_stage5.py`。
-4. 启动阶段 6，依次检查相机消息、marker 检测后的 `/object_pose`、PlanningScene、MTC `plan_ready`；再调用 `/pick_place/execute`，从 execution status 和 Gazebo 反馈确认动作完成。
-5. 最后才使用 `auto_execute:=true` 做连续回归；每轮失败后先调用 `/pick_place/reset`，不要在执行中重启视觉节点或重复发布目标位姿。
+1. 按第 7.1 节启动视觉＋物理接触，等待自动观察动作完成。
+2. 检查 RGB-D/TF、侧面 marker ID 1、`object_pose_live` 和 `target_visible`；目标不可见时应停止坐标，面板清空。
+3. 点击重新规划，检查新的任务快照、PlanningScene 与 MTC `plan_ready`；失去识别时不能采样旧图像重新规划。
+4. 执行前启动接触 verifier，再触发抓放，核对接触、未固定附着、搬运及放置；不使用固定附着成功替代。
+5. 改变起点后先重新规划；复位本身不会重建候选。已知坐标与固定附着的旧回归暂不启用。
 
 ## 7. 当前配置与验收边界
 
@@ -334,7 +334,7 @@ ros2 topic echo /joint_states
 source scripts/source_pick_place_env.sh
 ros2 launch pick_place_sim vision_pick_place.launch.py \
   headless:=false use_rviz:=true wrist_camera:=true auto_execute:=false \
-  observation_xyz:='[0.36, -0.18, 0.075]' \
+  observation_xyz:='[0.18, -0.075, 0.40]' \
   observation_quaternion:='[0.5, 0.5, 0.5, 0.5]'
 ```
 
@@ -351,14 +351,14 @@ ros2 run rqt_image_view rqt_image_view /camera/camera/color/image_raw
 图像窗口保持打开，再执行：
 
 ```bash
-python3 scripts/probe_pick_place_marker.py
+python3 scripts/probe_pick_place_marker.py --marker-id 1
 python3 scripts/verify_pick_place_stage5.py --wrist-camera
 python3 scripts/verify_pick_place_stage6.py
 ros2 topic echo /object_pose geometry_msgs/msg/PoseStamped \
   --qos-durability transient_local --once
 ```
 
-marker probe 只证明可见性；阶段 5/6 还要证明 RGB-D、动态 TF、视觉位姿和 PlanningScene 同步。调整观察姿态后必须重新启动本轮环境并重新检查，不能沿用旧的 latched ready 或规划。
+marker probe 只证明可见性；阶段 5/6 还要证明 RGB-D、动态 TF、视觉位姿和 PlanningScene 同步。修改 launch 中的观察参数后需重新启动环境；手动移动到另一个可识别姿态则停稳后重新规划，以采样当前图像，不能直接执行旧候选。
 
 ### 7.1 物理接触抓取验收
 

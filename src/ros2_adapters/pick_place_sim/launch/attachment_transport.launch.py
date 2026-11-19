@@ -1,4 +1,4 @@
-"""Start the known scene with the optional Gazebo fixed-joint attachment adapter."""
+"""FROZEN known-scene/fixed-joint entry; transport telemetry is still reused by vision."""
 
 from pathlib import Path
 

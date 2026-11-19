@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from execution_fault_latch import ExecutionFaultLatch
+from pick_place_runtime.execution_fault_latch import ExecutionFaultLatch
 
 
 class ExecutionFaultLatchTest(unittest.TestCase):

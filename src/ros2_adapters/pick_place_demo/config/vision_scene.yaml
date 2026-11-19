@@ -4,6 +4,8 @@ known_pick_place_scene:
     publish_known_object: false
     object_id: pick_object
     object_size: [0.05, 0.07, 0.22]
+    # Spawn/obstacle keepout fixture only; never published as a target pose.
+    object_pose: [0.43, -0.18, 0.37, 0.0, 0.0, 0.0]
     # base_link is 0.15 m above world; world place z=0.52 becomes base z=0.37.
     place_pose: [0.43, 0.18, 0.37, 0.0, 0.0, 0.0]
     table_id: pick_table

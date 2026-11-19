@@ -79,7 +79,8 @@ def matching_brace_block(source: str, open_index: int) -> int:
 
 def cpp_function_body(source: str, name: str) -> str:
     """Extract the brace-delimited body of the method named ``name``."""
-    match = re.search(r"\b" + re.escape(name) + r"\s*\(", source)
+    # Match a method definition, not an earlier call such as run() in plan().
+    match = re.search(r"(?m)^[ \t]*[\w:<>]+[ \t]+" + re.escape(name) + r"\s*\(", source)
     if match is None:
         fail(f"cannot find function {name}() in MTC planner")
     params_end = matching_brace(source, match.end() - 1)

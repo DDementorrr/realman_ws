@@ -24,6 +24,10 @@ BACKEND_INDEPENDENT_PACKAGES = {
     "pick_place_perception",
     "pick_place_scene",
     "pick_place_runtime",
+    "pick_place_moveit",
+    "pick_place_mtc",
+    "manipulation_moveit_adapter",
+    "rm65b_operator_panel",
 }
 FORBIDDEN_BACKEND_DEPENDENCIES = {
     "gazebo",

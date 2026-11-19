@@ -25,6 +25,7 @@ class Preflight(Node):
     def __init__(self, **kwargs):
         super().__init__('obstacle_preflight', **kwargs)
         self.declare_parameter('archive', '')
+        self.declare_parameter('provide_blocked_execution_service', True)
         self.archive = Path(self.get_parameter('archive').value)
         self.manifest = json.loads((self.archive / 'manifest.json').read_text())
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -43,7 +44,7 @@ class Preflight(Node):
         self.last_scene_ids = None
         self.last_scene_joint_names = None
         self.started = time.monotonic()
-        if self.manifest['expected'] == 'blocked':
+        if self.manifest['expected'] == 'blocked' and self.get_parameter('provide_blocked_execution_service').value:
             self.create_service(Trigger, '/pick_place/execute', self.reject)
         self.ready.publish(Bool(data=False))
         self.create_timer(.2, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))

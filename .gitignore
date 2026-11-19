@@ -11,3 +11,7 @@ __pycache__/
 .ros/
 .local_ros_*/
 *.deb
+
+# Offline-generated inspection datasets and acceptance records.
+/data/reachability/
+/records/

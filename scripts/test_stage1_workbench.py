@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Geometry, real ROS mock confirmation, and legacy-default regressions."""
+"""Geometry, ROS mock confirmation, and frozen-known/visual-scene regressions."""
 
 from copy import deepcopy
 from pathlib import Path
@@ -134,12 +134,11 @@ class StaticSceneTest(existing.SceneSyncTest):
         self.wait(lambda: len(self.node.confirmed_ids) == 2)
         self.assertFalse(self.node.scene_ready)
 
-    def test_static_legacy_defaults_and_pose_gate(self):
-        legacy = KnownScene()
-        self.assertTrue(legacy.publish_table)
-        self.assertTrue(legacy.environment_ready)
-        legacy.destroy_node()
+    def test_frozen_known_target_and_visual_place_gate(self):
+        with self.assertRaisesRegex(RuntimeError, 'FROZEN'):
+            KnownScene()
         known = KnownScene(parameter_overrides=[
+            Parameter('publish_known_object', value=False),
             Parameter('publish_table', value=False),
             Parameter('environment_ready_topic', value=self.prefix + '/ready')])
         self.executor.add_node(known)
@@ -149,19 +148,20 @@ class StaticSceneTest(existing.SceneSyncTest):
             from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
             qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                              reliability=ReliabilityPolicy.RELIABLE)
-            subscription = self.mock.create_subscription(PoseStamped, '/object_pose', poses.append, qos)
+            subscription = self.mock.create_subscription(PoseStamped, '/place_pose', poses.append, qos)
+            self.assertIsNone(known.object_pub, 'visual scene must not advertise known target')
             known.publish_poses()
             self.settle(.1)
             self.assertEqual(poses, [])
             known.on_environment_ready(Bool(data=True))
             known.publish_poses()
             self.settle(.1)
-            self.assertEqual(poses, [], 'target ADD must also be complete')
+            self.assertEqual(poses, [], 'scene transaction must also be complete')
             known.apply_client = known.create_client(existing.ApplyPlanningScene, self.prefix + '/apply')
             self.wait(known.apply_client.service_is_ready)
             known._send_scene(add=True)
             self.wait(lambda: known.scene_ready)
-            self.assertEqual([o.id for o in self.applies[-1].world.collision_objects], ['pick_object'])
+            self.assertEqual(self.applies[-1].world.collision_objects, [])
             known.publish_poses()
             self.wait(lambda: bool(poses))
             known.on_environment_ready(Bool(data=False))

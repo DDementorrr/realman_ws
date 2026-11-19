@@ -4,6 +4,8 @@ Ubuntu 22.04 · ROS 2 Humble · Gazebo Harmonic。流程解释、场景差异、
 
 实机：[测试与标定清单](docs/guide/RM65B实机测试与标定清单.md) · [准备状态记录](docs/experiments/2026-10-28-RM65B实机准备状态与验收记录.md)。
 
+共享接口：[抓放起点、失败排查与仿真/实机共享插件](docs/guide/RM65B抓放起点与仿真实机共享插件.md)。
+
 ## 1. 环境与构建
 
 每个终端都先执行；同一轮使用相同 `ROS_DOMAIN_ID`、`GZ_PARTITION`。
@@ -14,6 +16,13 @@ source scripts/source_pick_place_env.sh
 # 仅增量安装自定义 RViz 面板，不修改 RViz/MoveIt 源码：
 bash scripts/build_operator_panel.sh
 source scripts/source_pick_place_env.sh
+```
+
+仅构建感知、场景、任务、公共执行后端、MoveIt 适配与 RViz 面板：
+
+```bash
+bash scripts/build_shared_plugins.sh
+# 独立产物：install/shared_plugins；加载方式见共享插件指南。
 ```
 
 中文显示为方框时，执行后重新启动 RViz：
@@ -44,32 +53,27 @@ bash scripts/verify_environment.sh
 
 ## 2. 启动场景（一次只选一个）
 
+仅冻结已知目标定位和固定附着抓取；U 型工作台、固定/随机障碍场景继续启用，统一使用视觉目标定位和物理接触。见[场景恢复与视觉刷新修正](docs/build-reports/2026-10-30-RM65B工作台障碍视觉接触与位姿刷新修正.md)。
+
 ```bash
 # 基础机械臂+夹爪，无抓放任务：
 ros2 launch manipulation_bringup realman_moveit_gz.launch.py with_gripper:=true
-# 桌面与已知物体，适合面板、拖动、终端 A→B：
-ros2 launch pick_place_demo known_scene.launch.py with_gripper:=true
-# 固定附着完整抓放；默认不执行，等待独立任务接口：
-ros2 launch pick_place_sim execute_pick_place.launch.py auto_execute:=false
-# 纯接触抓取试验；接触验收仍见指南：
-ros2 launch pick_place_sim physical_pick_place.launch.py auto_execute:=false
-# RGB-D 传感器试验：
-ros2 launch pick_place_sim rgbd_pick_place.launch.py auto_execute:=false
-# 腕部 ArUco 视觉定位；观察动作仍会自动运行，抓放手动触发：
-ros2 launch pick_place_sim vision_pick_place.launch.py auto_execute:=false
-# U 形工作台：
+# 腕部 RGB-D + ArUco 定位 + 物理接触；自动移动至观察位，抓放手动触发：
+ros2 launch pick_place_sim vision_pick_place.launch.py auto_execute:=false \
+  pick_place_attachment:=false physical_grasp:=true physical_contact:=true
+# U 型工作台，视觉定位 + 物理接触：
 ros2 launch pick_place_sim workbench_pick_place.launch.py auto_execute:=false
-# 固定薄墙 / 随机障碍 / 静态 Gazebo 真值（任选一条）：
+# U 型工作台 + 固定薄墙：
 ros2 launch pick_place_sim obstacle_pick_place.launch.py benchmark:=single_wall auto_execute:=false
+# U 型工作台 + 随机障碍：
 ros2 launch pick_place_sim obstacle_pick_place.launch.py obstacle_mode:=random obstacle_seed:=42 auto_execute:=false
-ros2 launch pick_place_sim obstacle_pick_place.launch.py obstacle_source:=gazebo_truth auto_execute:=false
 ```
 
-无图形环境在所选 launch 后加 `headless:=true use_rviz:=false`。外部五路 RGB-D、多候选阶段 6 的完整生成配置与启动命令在[指南](docs/guide/RM65B仿真工作流与接口说明.md#扩展方案阶段-6rgb-d-多候选固定附着任务)。
+无图形环境加 `headless:=true use_rviz:=false`。视觉入口先自动移动到观察位；短暂漏检时面板保留最近观测，按观测帧率保留 1.5—2 秒，无新鲜观测才清空；失败帧不发布坐标。`/object_pose` 是显式采样的任务快照，只供该轮静态规划使用。
 
 ## 3. 发布目标与执行
 
-RViz：`Panels → Add New Panel → rm65b_operator_panel/OperatorPanel`（默认配置自动加载）。拖动原生目标球，或修改面板 TCP/关节并点击应用；先原生 **Plan**，再原生 **Execute**。面板中的 Pick & Place 按钮走独立任务服务。面板限速只约束此 RViz 的原生规划，其他节点的限速须分别配置。
+RViz：`Panels → Add New Panel → rm65b_operator_panel/OperatorPanel`（默认配置自动加载）。拖动原生目标球，或修改面板 TCP/关节并点击应用；先原生 **Plan**，再原生 **Execute**。更换机械臂起点后点击面板 **重新规划抓放**，待“抓放规划：就绪”后点击 **执行抓放**；两者走独立任务服务。面板限速只约束此 RViz 的原生规划，其他节点的限速须分别配置。
 
 调速：编辑关节“请求上限”、TCP 上限（0—2 m/s；0 显示“不限”）及“规划倍率”（大于 0、至多 1），点击 **应用限速 → Plan → Execute**。生效值受所有约束共同限制；默认 TCP 0.1 m/s 不是输入上限。
 
@@ -85,7 +89,11 @@ python3 scripts/publish_current_panel_goal.py
 ros2 run manipulation_demo interactive_target --ros-args -p use_sim_time:=true
 # 输入 x y z roll pitch yaw，单位 m/rad。其发布到 /manipulation/rm65b/target_pose。
 
-# 完整抓放的独立入口；先看 plan_ready，再明确执行：
+# 完整抓放：换起点后先重新规划（等待结果，不发起运动）：
+ros2 service call /pick_place/replan std_srvs/srv/Trigger '{}'
+# 规划状态与独立执行：
+ros2 topic echo /pick_place/planning_status --qos-durability transient_local
+# 上一条持续监视；以下命令在其他终端运行：
 ros2 topic echo /pick_place/plan_ready --once --qos-durability transient_local
 ros2 service call /pick_place/execute std_srvs/srv/Trigger '{}'
 ros2 service call /pick_place/cancel std_srvs/srv/Trigger '{}'
@@ -97,6 +105,10 @@ ros2 service call /pick_place/reset std_srvs/srv/Trigger '{}'
 
 ```bash
 ros2 node list
+# 抓放按钮不可点击时，先核对三个服务是否存在；基础 A→B 场景不启动这些服务：
+ros2 service list | rg '^/pick_place/(plan|replan|execute)$'
+# 普通工作空间环境也应能加载 MTC 消息和执行后端：
+python3 -c 'from moveit_task_constructor_msgs.msg import Solution; from pick_place_moveit import RosActionBackend'
 ros2 node info /move_group
 ros2 node info /rm65b_operator_panel
 ros2 topic list -t
@@ -123,14 +135,20 @@ ros2 topic hz /camera/camera/depth/image_rect_raw
 ros2 topic echo /camera/camera/color/camera_info --once --qos-reliability best_effort
 ros2 topic echo /camera/camera/depth/camera_info --once --qos-reliability best_effort
 ros2 topic echo /camera/camera/depth/color/points --once --field header --qos-reliability best_effort
-# 物体/放置输入；已知场景输入不是视觉识别结果：
+# 连续视觉定位（以上抓放入口均启用；失败帧不发布坐标）：
+ros2 topic echo /perception/object_pose_live --once
+ros2 topic hz /perception/object_pose_live
+# 每帧是否有效识别（单帧 false 不立即清空面板，持续失效才清空）：
+ros2 topic echo /perception/target_visible
+# 任务规划采样快照，不代表持续可见：
 ros2 topic echo /object_pose --once --qos-durability transient_local
+# 核对目标发布者应为 aruco_object_pose：
+ros2 topic info -v /object_pose
+ros2 node list | rg 'aruco|known_scene'
 ros2 topic echo /place_pose --once --qos-durability transient_local
 ros2 run tf2_ros tf2_echo base_link camera_color_optical_frame
 ros2 run tf2_ros tf2_echo base_link ctm2f110_tool0
 # 裸臂把 ctm2f110_tool0 改成 Link6。
-# 外部多相机场景，把 /camera 换成 /stage4、/xleft、/xright、/yfront、/yback：
-ros2 topic info -v /xleft/camera/depth/image_rect_raw
 ```
 
 ## 6. 末端输入、IK 输出与实际关节
@@ -143,8 +161,8 @@ ros2 topic echo /manipulation/rm65b/goal_pose --qos-durability transient_local
 ros2 topic echo /manipulation/rm65b/goal_joints --qos-durability transient_local
 # 当前 FK、物体坐标、限速与失败原因（需面板运行）：
 ros2 topic echo /manipulation/rm65b/current_pose --once --qos-durability transient_local
-ros2 topic echo /manipulation/rm65b/object_in_base --once --qos-durability transient_local
-ros2 topic echo /manipulation/rm65b/object_in_tcp --once --qos-durability transient_local
+ros2 topic echo /manipulation/rm65b/object_in_base --once
+ros2 topic echo /manipulation/rm65b/object_in_tcp --once
 ros2 topic echo /manipulation/rm65b/planning_limits --once --qos-durability transient_local
 ros2 topic echo /manipulation/rm65b/panel_status --qos-durability transient_local
 # 实际反馈来自 Gazebo 控制器，不是 IK 目标：
@@ -207,12 +225,7 @@ ros2 service call /get_planning_scene moveit_msgs/srv/GetPlanningScene '{compone
 ros2 topic echo /perception/collision_objects --once --qos-durability transient_local
 ros2 topic echo /perception/scene_ready --once --qos-durability transient_local
 ros2 topic echo /perception/scene_revision --once --qos-durability transient_local
-ros2 topic echo /perception/obstacle_status --qos-durability transient_local
-ros2 topic echo /perception/obstacles_ready --qos-durability transient_local
-# 只在对应 RGB-D / 真值刷新入口使用：
-ros2 service call /perception/capture_obstacles std_srvs/srv/Trigger '{}'
-ros2 service call /obstacles/refresh_truth std_srvs/srv/Trigger '{}'
-# 仿真执行证据；仅对应入口才存在：
+# 仿真真值只供误差/接触验收，不供前端或目标定位补位：
 ros2 topic echo /pick_place/sim/object_pose
 ros2 topic echo /pick_place/sim/attachment_state
 ros2 topic echo /pick_place/sim/contact_state
@@ -228,15 +241,11 @@ ros2 param get /robot_state_publisher robot_description
 ```bash
 bash scripts/verify_realman_gz_runtime.sh
 python3 scripts/verify_realman_gripper_gz_runtime.py
-python3 scripts/verify_pick_place_scene.py        # 旧单桌
 python3 scripts/verify_mtc_stage2.py             # 完整规划
-python3 scripts/verify_pick_place_stage3.py      # 固定附着完整抓放
 python3 scripts/verify_pick_place_stage4.py      # 纯接触，须执行前启动
 python3 scripts/verify_pick_place_stage5.py --wrist-camera
 python3 scripts/verify_pick_place_stage6.py      # 视觉定位/场景门槛
-python3 scripts/verify_stage1_workbench.py        # U 台
-# 在单桌 known_scene 仿真运行且没有其他 RViz 操作时，探针会小幅执行 joint1：
-bash scripts/test_operator_panel.sh
+python3 scripts/probe_pick_place_marker.py --marker-id 1
 python3 scripts/verify_migration_manifest.py
 bash scripts/verify_environment.sh
 ```

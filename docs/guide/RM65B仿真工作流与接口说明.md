@@ -1,20 +1,50 @@
 # RM65B 仿真工作流与接口说明
 
-更新日期：2026-10-27。适用工程：本仓库 `realman_ws`，Ubuntu 22.04 / ROS 2 Humble / Gazebo Harmonic。
+更新日期：2026-10-30。适用工程：本仓库 `realman_ws`，Ubuntu 22.04 / ROS 2 Humble / Gazebo Harmonic。
 
 本文承接原根 README 的环境、架构、场景和验收说明，并解释当前代码真正连接起来的完整仿真流程。日常启动、发布和查看命令集中在 [README](../../README.md)。`Panda联合仿真.md` 等文件是其他机器人/历史环境的参考资料，不能替代本工程的启动入口。
 
 ## 先分清三种操作
 
 1. **普通 A→B**：拖动 RViz 目标，或者把末端/关节目标输入面板；MoveIt 求解并规划，用户点击原生 Plan、Execute 后机械臂移动。它不自动识别、夹取、搬走物体。
-2. **Pick & Place**：MTC 编排预抓取、接近、闭爪、附着、抬升、搬运、放下、松爪、分离、撤退、Home。它有独立的 `/pick_place/execute` 服务。普通面板目标不会自动改写一个已经生成的 MTC 任务。
+2. **Pick & Place**：MTC 编排预抓取、接近、闭爪、抬升、搬运、放下、松爪、撤退、Home；其中 PlanningScene 附着/分离只管理规划碰撞关系，Gazebo 中靠指垫接触夹持。它有独立的 `/pick_place/execute` 服务。普通面板目标不会自动改写一个已经生成的 MTC 任务。
 3. **感知/场景更新**：相机和识别节点只提供物体/障碍的观测，SceneSync 把观测同步到 MoveIt。图像正常、场景就绪、规划成功、执行成功、物体确实放到了位置，是五个不同的检查结果。
 
 本仓库不含已验收的 RM65B 实机执行后端。夹爪厂商 SDK 是上游 SDK 加项目位置适配/回读扩展；`dry_run` 通过不代表串口和真实夹持已经验证。
 
+2026-10-28 补充：[抓放起点与共享插件指南](RM65B抓放起点与仿真实机共享插件.md)说明当前起点绑定、连续视觉场景更新限制，以及不依赖 Gazebo 的 7 包独立构建。先点击独立“重新规划抓放”按钮，再点击“执行抓放”；后者不会自动重规划。
+
+## 换观察位后的抓放操作
+
+机械臂停稳且目标可识别后，点击独立面板的 **重新规划抓放**，等待“抓放规划：就绪”，再点击 **执行抓放**。MTC 常驻服务会使用新起点；视觉入口每次从最新图像与图像时刻 TF 采集静态任务目标，等待 SceneSync 确认后规划。重新规划不运动，失败不保留旧候选。面板只显示 `/perception/object_pose_live` 的实时识别结果。
+
+任务快照针对静态物体；采样后物体发生外部移动须重新规划，不能据此宣称动态目标跟踪。详细接口、互斥与构建见[共享插件指南](RM65B抓放起点与仿真实机共享插件.md)。
+
+## 当前启用与冻结范围
+
+2026-10-30 修正：**只冻结已知目标定位和固定附着抓取，不冻结 U 型工作台及障碍场景。** `vision_pick_place`（单桌）、`workbench_pick_place`（U 台）、`obstacle_pick_place`（U 台加固定/随机障碍）统一使用腕部 RGB-D、ArUco、图像时刻 TF 与物理接触抓放。关闭 `auto_execute` 仍会自动移动到观察位，抓放手动触发。
+
+已知坐标和固定附着的旧默认入口继续拒绝启动；场景恢复不恢复它们。U 台和障碍 world 改由有重力、目标有碰撞体的物理 SDF 生成。单一 SceneSync 同时确认工作台、障碍和视觉目标；观察动作先等工作台/静态障碍进入 MoveIt 再规划，执行器保留初始碰撞和场景版本门控。
+
+| 接口 | 用途 | 短暂漏检与持续失效 |
+| --- | --- | --- |
+| `/perception/object_pose_live` | 配对后的 RGB-D 有效识别，面板唯一物体输入 | 成功帧才发布，失败帧不重发旧坐标 |
+| `/perception/target_visible` | 已处理帧的原始有效定位状态 | false 为单帧失效，面板不据此立即清空 |
+| `/object_pose` | 重新规划时明确采样的静态任务输入 | 最近已处理帧识别失败或观测过期时拒绝新采样；显示保持不影响此检查 |
+| `/pick_place/sim/object_pose` | Gazebo 真值，只供误差与接触验证 | 不进入目标定位、面板或规划输入 |
+| `object_in_base`、`object_in_tcp` | 新识别转换得到的坐标，保留图像时间戳，volatile | 失败帧停止输出；显示保持最近观测，ROS/稳态时间任一超过自适应保持窗口（1.5—2 秒）才清空 |
+
+显示保持窗口按最近有效观测周期的指数均值乘 4 估算，下限 1.5 秒、上限 2 秒；不以配置的 15 Hz 代替实际图像到达率。RGB 与深度使用小型有界队列按时间戳配对，容许 bridge 先后到达，并最多等待 0.35 秒让对应深度和 TF 到齐，不阻塞订阅回调。图像时刻 TF、0.1 秒配对最大时间差和新鲜度检查保留。面板每 80 ms 消费最新结果，短暂漏检不闪烁；没有新识别时不因 TCP 移动而重发坐标，也不修改观测时间戳或向外输出零坐标。
+
+场景里的物体初始位置仅定义 Gazebo 的生成位置、障碍生成的避让区和验证基准，不发布成观测。`obstacle_source=snapshot/gazebo_truth/rgbd` 仍只选择障碍物来源，抓取目标统一由腕部 ArUco 识别。RGB-D 障碍模式保留目标上的标识码，单独去除无物理意义的放置标记。障碍来源和目标识别来源是两组独立配置。
+
+已知位置/固定附着的历史验收保留原结论，不能继承为视觉接触在所有布局上的验收。2026-10-30 运行范围与结果见[本轮报告](../build-reports/2026-10-30-RM65B工作台障碍视觉接触与位姿刷新修正.md)。
+
+当前视觉定位仍使用已知直立姿态及 marker 到中心的偏移，并非任意姿态的完整 6D 识别。2026-10-29 默认单桌视觉物理抓放完整复测通过：搬运期双侧指垫 1,349 个样本、未固定附着、放置误差约 2 mm、场景同步误差 0；不外推所有姿态或障碍布局。历史结果及本次验证见 [排查与冻结报告](../build-reports/2026-10-29-RM65B目标定位来源与物理接触模式排查.md)。
+
 ## 从启动命令开始，实际加载了什么
 
-以 `ros2 launch pick_place_demo known_scene.launch.py with_gripper:=true` 为最容易观察的入口。`known_scene.launch.py` 包含基础 `realman_moveit_gz.launch.py`，再增加已知场景节点。
+当前使用 `vision_pick_place.launch.py`。它通过 RGB-D、物理场景和 MTC 编排包含 `known_scene.launch.py`，并明确加载 `vision_scene.yaml`、关闭已知目标发布；其底层包含基础 `realman_moveit_gz.launch.py`。下表说明复用组件，其中已知目标模式仅属冻结历史。
 
 | 启动部分 | 加载内容 | 对下一环节的作用 |
 | --- | --- | --- |
@@ -29,7 +59,7 @@
 | RViz MotionPlanning | 模型、场景、规划路径、交互标记、原生 Plan/Execute | 展示与编辑 MoveIt 的查询目标；RViz 本身不产生 Gazebo 关节反馈 |
 | RM65B Operator 独立插件 | 当前反馈、目标/IK、限制、物体坐标、任务触发 | 把原来散在后端的信息集中展示，操作仍交给原生 MoveIt |
 | target_pose_executor | 兼容原终端位姿入口 | `/manipulation/rm65b/target_pose` 一到就规划并执行，与新面板的预览入口不同 |
-| known_scene | 桌面/物体碰撞体、`/object_pose`、`/place_pose` | 提供已知物体坐标；这一入口没有把物体位置“识别”出来 |
+| known_scene（视觉配置） | 桌面碰撞体、`/place_pose` | 当前只提供桌面与放置位置；已知目标发布被冻结 |
 
 启动编排是“暂停世界 → 插入机器人 → 配置/激活控制器 → 恢复仿真 → 启动 MoveIt/RViz/目标适配器”。具体启动条件在 `manipulation_bringup/launch/realman_moveit_gz.launch.py`。基础入口不创建 MTC 任务执行器；抓放入口才增加相关节点。
 
@@ -74,7 +104,7 @@ flowchart LR
 
 - 当前 TCP、已接受目标 TCP：基座 `base_link`，位置 m，RPY rad。
 - 当前各关节、目标关节、模型速度上限、请求速度上限、换算后的生效速度上限：rad、rad/s。
-- 物体在基座和**当前 TCP**中的位姿；物体来源下拉框显式选择观测 `/object_pose` 或仅仿真 `/pick_place/sim/object_pose`。
+- 新识别物体在基座和**当前 TCP**中的位姿；只读取实时视觉，不提供已知位置或真值选项。
 - 失败/拒绝原因，以及独立 Pick & Place 服务入口。
 
 带夹爪模型 TCP 为 `ctm2f110_tool0`；裸臂为 `Link6`，两者不能混用。目标输入 `/manipulation/rm65b/set_goal_pose` 只在面板存在时被消费；图形界面退出就没有这个订阅者。原有 `/manipulation/rm65b/target_pose` 仍然是收到即规划执行的兼容入口，**不能把拖动遥测接到该入口**。
@@ -86,11 +116,11 @@ flowchart LR
 | `goal_pose` | PoseStamped | MoveIt 接受后的 TCP 目标 |
 | `goal_joints` | JointState | 同一目标对应的关节角；关节编辑时是直接目标，不声称来自 IK |
 | `current_pose` | PoseStamped | 由实际 JointState 正运动学计算的 TCP |
-| `object_in_base` / `object_in_tcp` | PoseStamped | 新鲜物体输入转换后的坐标 |
+| `object_in_base` / `object_in_tcp` | PoseStamped | 仅新鲜视觉观测转换后的坐标（volatile） |
 | `planning_limits` | String(JSON) | 请求上限、共同缩放、各关节生效上限和作用范围 |
 | `panel_status` | String | 就绪/错误/拒绝/操作结果 |
 
-表中相对话题统一加 `/manipulation/rm65b/` 前缀。输出使用 transient_local；查看时仍需核对时间戳和状态。关节输入需完整、有限且 ROS/稳态时钟均不超过 2 s；过期时当前值显示缺失。物体输入或 TF 过期时不伪造物体坐标。视觉任务可能冻结最初物体观测，冻结后不应继续当成实时持物跟踪；仿真真值的来源在面板中单独标识。
+表中相对话题统一加 `/manipulation/rm65b/` 前缀。物体坐标输出为 volatile；其余状态/目标输出使用 transient_local，仍须核对时间戳和状态。实际关节及物体输入过期时停止相应坐标输出。物体实时显示不读取任务快照或仿真真值。
 
 ### 速度限制真正在哪里生效
 
@@ -104,16 +134,22 @@ flowchart LR
 
 模型速度来自 `rm65b_ctm2f110_joint_limits.yaml`（裸臂对应 `rm65b_joint_limits.yaml`），最终以加载的 RobotModel 为准；项目 RViz 配置的初始速度与加速度倍率均为 0.1，YAML 的默认 0.15 不与明确指定的 RViz 倍率再次相乘。短距离动作还可能受原生加速度倍率限制，达不到速度上限。
 
+**为什么倍率最多约 0.21？** 当前带夹爪模型的几何速度界为 9.432633 m/s（倍率为 1 时的保守界，不是机器人实际速度）。TCP 上限设为 2 m/s 时，共同倍率最多为 `2 / 9.432633 ≈ 0.212029`；这由面板的换算决定，未发现 OMPL 固定在 0.21 的限制。TCP 设为 0（不限）后，只取消这一项约束，倍率仍受关节请求与模型限制。面板只显示简短的上限来源；`planning_limits` 中的 `tcp_geometry_bound_m_s_at_scale_1`、`tcp_velocity_scale_cap`、`joint_velocity_scale_cap` 可用于追查数值。
+
+“关节生效上限”是规划允许的上限，不是轨迹实际达到的速度。应结合 `/motion_plan_request` 中的速度/加速度倍率及 `/display_planned_path` 的时间、关节速度判断。短行程时即使速度倍率从 0.1 提高到 0.8，加速度倍率保持 0.1，实际规划峰值也可能几乎不变；原生 MotionPlanning 的加速度倍率可独立编辑，修改后重新 Plan。
+
 该方法不寻找最快的逐关节时间参数化，优点是原生 Plan、原生 Cartesian 规划和 Execute 沿用同一份缩放；TCP 限制指平移速度，不是角速度。加速度缩放仍由原生 UI 配置。限制适用于当前 RM65B 的固定串联旋转链和本 RViz 生成的计划；不替代控制器/实机认证，也不约束独立 MTC、旧终端执行器、其他客户端或直接控制器命令。
 
 目标和已应用速度发生变化时，面板使旧预览/执行按钮失效，要求重新 Plan；规划过程中再改目标/限制也不应执行旧计划。改速度或规划倍率后需点“应用限速”，再 Plan/Execute；不会修改正在执行的轨迹。修改关节/TCP 编辑框后需点击对应应用按钮，不能把未应用的数字当成已接受目标。
 
+目标同步以原生 MoveIt 的 query goal state 为准，使用变更信号即时更新，并每 200 ms 核对一次作为恢复路径；目标不变时不会覆盖正在编辑的数值。原生目标下拉框选为 `<current>` 时，MoveIt 会随当前状态更新目标；固定目标应选择相应命名状态或编辑后应用。切换算法/随机目标后的停更现象本次未自然复现，复核证据见 [限速来源与目标同步报告](../build-reports/2026-10-28-RM65B限速来源与目标同步复核.md)。
+
 ## 相机到物体，再到场景
 
 1. Gazebo RGB-D 传感器产生 RGB、浮点深度和 CameraInfo；bridge 转成 ROS `Image`、`CameraInfo`、`PointCloud2`。腕部默认前缀 `/camera/camera/`；独立五视角前缀是 `/stage4/camera/`、`/xleft/camera/` 等。
-2. `pick_place_perception/aruco_object_pose` 消费同步的 RGB、depth、内参及 TF，识别物体侧面 4x4 ID 1 标记，用深度反投影得到标记位置，再按标记到物体中心偏移恢复物体中心，输出 `/object_pose` 和标准 `CollisionObject`。规划器不需要知道像素和 ArUco 字典。
+2. `pick_place_perception/aruco_object_pose` 消费同步的 RGB、depth、内参及 TF，识别物体侧面 4x4 ID 1 标记，用深度反投影得到标记位置，再按标记到物体中心偏移恢复物体中心，连续输出 `/perception/object_pose_live` 和是否有效定位；MTC 请求采样时才写 `/object_pose` 和标准 `CollisionObject`。规划器不需要知道像素和 ArUco 字典。
 3. `pick_place_scene/scene_sync` 验证允许的 object ID、几何、帧和输入质量，再写 MoveIt PlanningScene 并回查。`scene_ready` 与 `scene_revision` 告诉任务端该场景已被确认以及属于哪一版；不是只“发出去就算完成”。
-4. 已知场景节点直接发布配置中的 `/object_pose`，不经过图像；静态 Gazebo 真值只在明确选择 `gazebo_truth` 的仿真适配端读取。公共感知和 SceneSync 无 Gazebo 依赖。
+4. 已知目标坐标与固定附着历史入口已冻结；Gazebo 障碍真值入口保留。当前 Gazebo 目标真值只留作验证；公共感知和 SceneSync 无 Gazebo 依赖。
 5. RGB-D 障碍模式输出已见盒及未知禁入盒，保留自过滤、标定、质量、时效和未知空间保护。看见一点表面不意味着知道完整障碍外形。执行时监控输入租约，失效可取消/停止/锁存，不把一张旧深度图当永久可靠。
 
 ## 完整 Pick & Place 怎么接起来
@@ -138,7 +174,7 @@ flowchart LR
 
 ## 启动入口与已验收边界
 
-原 Pick & Place 流水线编号与“带障碍物扩展方案”阶段编号是两条不同的编号序列。
+下表为历史验收记录，不表示可以继续使用已知目标/固定附着。当前基础 A→B、单桌视觉抓放、U 台、固定/随机障碍入口均保留，抓放统一走视觉目标与物理接触。原流水线与扩展方案使用两套编号。
 
 | 入口/系列 | 已有能力与限制 |
 | --- | --- |
@@ -149,7 +185,7 @@ flowchart LR
 | 原流水线 5：rgbd_pick_place | 640×480 RGB/depth/内参/点云/TF 独立传感器检查，不是真实 RealSense 标定 |
 | 原流水线 6：vision_pick_place | ArUco 定位/公共场景同步门槛；纯图像目标定位+完整障碍抓放不能继承固定附着验收 |
 | 扩展阶段 0 | 2026-10-24 公共算法/标准接口与仿真解耦验收；不是实机验收 |
-| 扩展阶段 1—3 | U 台、固定/随机障碍、静态真值刷新/旧解拒绝；默认场景冻结，真值刷新只支持执行前显式静态刷新 |
+| 扩展阶段 1—3 | U 台、固定/随机障碍、静态真值刷新/旧解拒绝；原验收采用静态快照，真值刷新只支持执行前显式静态刷新 |
 | 扩展阶段 4 | RGB-D 静态几何、自过滤、未知保护、实际录包/独立回放和误差评估 |
 | 扩展阶段 5—6 | 单薄墙+五路外置 RGB-D+独立已知目标+固定附着，完成完整候选、拒绝绑定、完整动作和全程质量监测；不覆盖动态避障/真实夹持/实机 |
 
@@ -157,36 +193,9 @@ flowchart LR
 
 详细历史过程分别见[原完整教程](RM65B_PickPlace全流程教程.md)、[扩展方案](../build-reports/2026-10-22-RM65B带障碍物视觉抓取规划扩展方案.md)、[构建报告索引](../build-reports/索引.md)。
 
-## 扩展方案阶段 6：RGB-D 多候选固定附着任务
+## 外部 RGB-D 障碍接口
 
-以下保留原 README 的高级复现命令。先生成与当前机器人碰撞模型一致的自过滤模型，再生成完整五路配置；不得把仿真误差示例当实机标定。
-
-```bash
-cd ~/realman_ws
-source scripts/source_pick_place_env.sh
-python3 scripts/prepare_stage5_multiview.py \
-  --self-filter-model /absolute/path/self-filter.yaml --output-dir /tmp/stage5-views-new \
-  --target-pose-topic /pick_place/sim/object_pose --monitor-known-occlusion
-# 用生成器打印的实际文件路径替换三个配置；归档与故障文件每轮选新路径：
-ros2 launch pick_place_sim obstacle_pick_place.launch.py \
-  headless:=true use_rviz:=false auto_execute:=false \
-  obstacle_source:=rgbd benchmark:=single_wall \
-  perception_config:=/absolute/path/views/stage4.yaml \
-  uncertainty_config:=/absolute/path/views/uncertainty.yaml \
-  rgbd_sensor_config:="${PWD}/src/ros2_adapters/pick_place_sim/config/sim_multiview_cameras.yaml" \
-  rgbd_update_rate:=5 rgbd_width:=640 rgbd_height:=480 \
-  grasp_spin:=1.5707963267948966 planning_candidates:=2 \
-  candidate_config:="${PWD}/src/ros2_adapters/pick_place_mtc/config/stage6_candidates.yaml" \
-  scene_archive:="${PWD}/log/stage6-manual-new/scene" \
-  execution_fault_latch_file:="${PWD}/log/stage6-manual-new/fault.json"
-# 另一终端；五路输入稳定后，在启动预检 90 s 窗口内捕获：
-ros2 service call /perception/capture_obstacles std_srvs/srv/Trigger '{}'
-# 此命令明确执行仿真全任务与篡改拒绝检查：
-python3 scripts/verify_stage6_candidates.py --timeout 660 \
-  --output log/stage6-manual-new/verify --payload-refusal --execute
-```
-
-完整阶段 6 验收还包含参数/场景/文件/实际起点/固定标定变化拒绝，不应只重复上面的成功动作。两个已知遮挡选项默认关闭；启用时需采集时刻独立目标位姿，不能用固定任务位姿代替持物跟踪。默认障碍入口停用未消费的腕部图像渲染，但保留相机外形、碰撞和 TF；旧腕部视觉入口仍启用传感器。
+阶段 6 的已知目标、固定附着复现参数保存在[历史验收报告](../build-reports/2026-10-26-RM65B阶段6RGBD最终复核与碰撞阻塞.md)，当前不启用。当前障碍入口始终启用腕部相机识别抓取目标，`obstacle_source` 另行选择障碍来源；外置多视角 RGB-D 障碍与视觉目标、物理接触组合的完整执行仍须单独验证。
 
 公共感知也可独立启动，不负责创建机器人或传感器：
 

@@ -1,4 +1,4 @@
-"""Stage 3: execute the known-pose MTC task with Gazebo attachment feedback."""
+"""FROZEN stage 3: known-pose/fixed-attachment archive; startup is disabled."""
 
 import os
 from pathlib import Path

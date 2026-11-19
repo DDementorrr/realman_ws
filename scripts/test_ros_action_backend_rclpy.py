@@ -17,12 +17,11 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from std_srvs.srv import Trigger
+from std_msgs.msg import String
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src/ros2_adapters/pick_place_sim/scripts"))
-from execution_fault_latch import ExecutionFaultLatch
-from execute_pick_place import PickPlaceExecution
-from ros_action_backend import RosActionBackend
+from pick_place_runtime.execution_fault_latch import ExecutionFaultLatch
+from pick_place_moveit import RosActionBackend, SerializedActionClient
 
 
 class MockExecuteTaskServer(Node):
@@ -81,7 +80,27 @@ class MockExecuteTaskServer(Node):
 class MockExecuteTaskClient(Node):
     def __init__(self):
         super().__init__("mock_execute_task_client")
-        self.action = ActionClient(self, ExecuteTaskSolution, "/execute_task_solution")
+        self.action = SerializedActionClient(self, ExecuteTaskSolution, "/execute_task_solution")
+
+
+class DelayedRegistrationHandle:
+    """Allow real responses to arrive before Humble registers each request."""
+
+    def __init__(self, handle):
+        self.handle = handle
+        self.delayed = set()
+
+    def __getattr__(self, name):
+        original = getattr(self.handle, name)
+        if name not in {'send_goal_request', 'send_result_request', 'send_cancel_request'}:
+            return original
+
+        def send(*args, **kwargs):
+            sequence = original(*args, **kwargs)
+            time.sleep(0.1)
+            self.delayed.add(name)
+            return sequence
+        return send
 
 
 def wait_until(predicate, timeout, label):
@@ -104,18 +123,24 @@ def tick_until(coordinator, states, timeout):
     raise AssertionError(f"coordinator did not reach {states}; last event={event!r}")
 
 
-def run():
+def run(with_sim_executor=False):
     temp_dir = tempfile.TemporaryDirectory()
     latch_path = Path(temp_dir.name) / "fault.json"
     ExecutionFaultLatch(latch_path).latch("persisted action outcome unknown")
     rclpy.init(args=["--ros-args", "-p", f"execution_fault_latch_file:={latch_path}"])
     server = MockExecuteTaskServer()
     client = MockExecuteTaskClient()
-    execution_node = PickPlaceExecution()
+    client.action._client_handle = DelayedRegistrationHandle(client.action._client_handle)
+    execution_node = None
+    if with_sim_executor:
+        sys.path.insert(0, str(ROOT / "src/ros2_adapters/pick_place_sim/scripts"))
+        from execute_pick_place import PickPlaceExecution
+        execution_node = PickPlaceExecution()
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(server)
     executor.add_node(client)
-    executor.add_node(execution_node)
+    if execution_node is not None:
+        executor.add_node(execution_node)
     spin_thread = threading.Thread(target=executor.spin, daemon=True)
     spin_thread.start()
     try:
@@ -161,17 +186,36 @@ def run():
         print("PASS rejected cancellation remains blocked and starts no next segment")
         server.release.set()
         wait_until(lambda: server.finished_count >= 4, 2.0, "mock goal cleanup")
+        assert client.action._client_handle.delayed == {
+            'send_goal_request', 'send_result_request', 'send_cancel_request'}
+        print("PASS early goal/result/cancel responses survive delayed request registration")
 
-        response = execution_node.trigger(None, Trigger.Response())
-        assert not response.success and "fault-latched" in response.message, response
-        response = execution_node.reset(None, Trigger.Response())
-        assert not response.success and "fault-latched" in response.message, response
-        print("PASS persisted fault marker blocks execute/reset services")
+        if execution_node is not None:
+            response = execution_node.trigger(None, Trigger.Response())
+            assert not response.success and "fault-latched" in response.message, response
+            response = execution_node.reset(None, Trigger.Response())
+            assert not response.success and "fault-latched" in response.message, response
+            print("PASS persisted fault marker blocks execute/reset services")
+            execution_node.execution_fault = None  # isolated test fixture only
+            execution_node.candidate_report = {"old": "candidate"}
+            execution_node.on_planning_status(String(data="state: planning\ndetail: rebuilding"))
+            assert execution_node.candidate_report is None
+            execution_node.on_planning_status(String(data=
+                "state: failed\ndetail: scene changed during candidate generation"))
+            response = execution_node.trigger(None, Trigger.Response())
+            assert not response.success and "planner_failed: scene changed" in response.message, response
+            execution_node.on_planning_status(String(data="state: broken\ndetail: invalid"))
+            assert execution_node.planning_status["state"] == "failed"
+            execution_node.on_planning_status(String(data="state: ready\ndetail: diagnostic only"))
+            assert not execution_node.ready(), "status must never authorize execution"
+            assert server.goal_count == 4, "diagnostics must not dispatch goals"
+            print("PASS planner failure reaches task response; diagnostics never authorize motion")
     finally:
         server.release.set()
         executor.shutdown()
         spin_thread.join(timeout=2.0)
-        execution_node.destroy_node()
+        if execution_node is not None:
+            execution_node.destroy_node()
         server.destroy_node()
         client.destroy_node()
         rclpy.shutdown()
@@ -179,4 +223,4 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    run(with_sim_executor="--with-sim-executor" in sys.argv)

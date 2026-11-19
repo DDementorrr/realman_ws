@@ -27,6 +27,22 @@ done
 for p in rm65b_operator_panel manipulation_moveit_adapter manipulation_bringup manipulation_demo changingtek_gripper_driver robot_gazebo robot_realman_moveit_config robot_changingtek_description rm_description; do
   if ros2 pkg prefix "$p" >/dev/null 2>&1; then echo "PASS workspace package $p"; else echo "FAIL workspace package $p"; failed=1; fi
 done
+mtc_executable="$workspace_root/install/pick_place_mtc/lib/pick_place_mtc/plan_pick_place"
+if [[ -x "$mtc_executable" ]]; then
+  mtc_missing=$(ldd "$mtc_executable" 2>&1 | grep 'not found' || true)
+  if [[ -z "$mtc_missing" ]]; then
+    echo "PASS MTC runtime shared libraries"
+  else
+    echo "FAIL MTC runtime shared libraries: $mtc_missing"
+    failed=1
+  fi
+  if python3 -c 'from moveit_task_constructor_msgs.msg import Solution; from moveit_task_constructor_msgs.action import ExecuteTaskSolution; from pick_place_moveit import RosActionBackend' 2>/dev/null; then
+    echo "PASS MTC messages and execution backend Python imports"
+  else
+    echo "FAIL MTC messages or execution backend Python imports; reload the workspace environment"
+    failed=1
+  fi
+fi
 timeout 10s ros2 doctor --report >/tmp/manipulation_ros2_doctor.txt 2>&1 || true
 echo "doctor report: /tmp/manipulation_ros2_doctor.txt"
 exit "$failed"

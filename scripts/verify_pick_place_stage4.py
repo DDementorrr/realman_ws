@@ -26,6 +26,10 @@ def main():
               "joint_samples": 0, "mimic_error": 0.0, "pad_displacement": {}}
     qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                      reliability=ReliabilityPolicy.RELIABLE)
+    # Several milestones are emitted back-to-back. Unlike state topics, this
+    # subscription must retain every event until its callback is serviced.
+    status_qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                            reliability=ReliabilityPolicy.RELIABLE)
 
     def on_status(message):
         values["statuses"].append(message.data)
@@ -64,7 +68,7 @@ def main():
         node.create_subscription(Bool, "/pick_place/execution_success",
                                  lambda msg: values.update(success=msg.data), qos),
         node.create_subscription(String, "/pick_place/execution_status",
-                                 on_status, qos),
+                                 on_status, status_qos),
         node.create_subscription(String, "/pick_place/sim/attachment_state",
                                  lambda msg: values["attachment_history"].append(msg.data), qos),
         node.create_subscription(String, "/pick_place/sim/contact_state", on_contact, 10),
@@ -178,6 +182,13 @@ def main():
             2*(x*z-y*w)/norm*p.x + 2*(y*z+x*w)/norm*p.y + (1-2*(x*x+y*y)/norm)*p.z)
         scene_position = (top.position.x + rotated[0], top.position.y + rotated[1],
                           top.position.z + rotated[2])
+        if world[0].header.frame_id == 'base_link':
+            # Same fixed low pedestal as the place-target conversion above:
+            # MoveIt normalizes detached objects into its planning frame.
+            scene_position = (scene_position[0], scene_position[1], scene_position[2] + 0.15)
+        elif world[0].header.frame_id != 'world':
+            print(f"FAIL unsupported PlanningScene frame {world[0].header.frame_id!r}", file=sys.stderr)
+            return 1
         scene_error = math.dist((ap.x, ap.y, ap.z), scene_position)
         if scene_error > 0.01:
             print(f"FAIL PlanningScene differs from Gazebo by {scene_error:.3f} m", file=sys.stderr)
@@ -188,6 +199,7 @@ def main():
         return 0
     finally:
         print(f"INFO carry joint samples={values['joint_samples']}, "
+              f"bilateral pad samples={values['bilateral_pad_samples']}/{values['contact_samples']}, "
               f"max mimic error={values['mimic_error']:.6f} rad, "
               f"pad travel ranges(m)={values['pad_displacement']}", flush=True)
         for subscription in subscriptions:

@@ -1,4 +1,4 @@
-"""Generate a temporary fixed-attachment world from neutral workbench boxes."""
+"""Generate a temporary simulation world from neutral workbench boxes."""
 
 from pathlib import Path
 import hashlib
@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pick_place_scene.static_geometry import load_geometry
 
 
-def prepare_rgbd_fixture(world_file):
+def prepare_rgbd_fixture(world_file, preserve_target_markers=False):
     """Remove legacy nonphysical decorations only from a generated RGB-D world."""
     path = Path(world_file)
     original = path.read_bytes()
@@ -21,14 +21,15 @@ def prepare_rgbd_fixture(world_file):
     for model_name, links in (('pick_object', [target]), ('place_zone', marker.findall('link'))):
         for link in links:
             for visual in list(link.findall('visual')):
-                if model_name == 'place_zone' or visual.get('name', '').startswith('aruco'):
+                if model_name == 'place_zone' or (not preserve_target_markers and visual.get('name', '').startswith('aruco')):
                     removed.append({'model': model_name, 'link': link.get('name'),
                                     'name': visual.get('name'), 'pose': visual.findtext('pose'),
                                     'sdf': ET.tostring(visual, encoding='unicode')})
                     link.remove(visual)
     ET.ElementTree(tree).write(path, encoding='utf-8', xml_declaration=True)
     return {
-        'target_source': 'independently known task pose; fiducial detector disabled',
+        'target_source': ('wrist RGB-D ArUco; fiducials preserved' if preserve_target_markers
+                          else 'independently known task pose; fiducial detector disabled'),
         'removed_noncollision_visuals': removed,
         'collision_geometry_changed': False,
         'original_world_sha256': hashlib.sha256(original).hexdigest(),

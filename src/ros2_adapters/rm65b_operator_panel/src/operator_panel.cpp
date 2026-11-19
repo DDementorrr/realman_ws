@@ -18,6 +18,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QDebug>
+#include <yaml-cpp/yaml.h>
 #include <cmath>
 #include <algorithm>
 
@@ -89,11 +90,13 @@ OperatorPanel::OperatorPanel(QWidget* parent) : Panel(parent) {
   layout->addLayout(speed);
   limits_apply_ = new QPushButton("应用限速", this); limits_apply_->setObjectName("apply_limits"); layout->addWidget(limits_apply_);
   limits_label_ = new QLabel("限速：--", this); limits_label_->setWordWrap(true); layout->addWidget(limits_label_);
-  object_source_ = new QComboBox(this); object_source_->setObjectName("object_source");
-  object_source_->addItems({"/object_pose", "/pick_place/sim/object_pose [sim]"});
-  layout->addWidget(object_source_);
+  layout->addWidget(new QLabel("物体：实时视觉 /perception/object_pose_live", this));
   task_execute_ = new QPushButton("执行抓放", this); task_execute_->setObjectName("execute_pick_place");
-  layout->addWidget(task_execute_);
+  task_replan_ = new QPushButton("重新规划抓放", this); task_replan_->setObjectName("replan_pick_place");
+  auto* task_buttons = new QHBoxLayout;
+  task_buttons->addWidget(task_replan_); task_buttons->addWidget(task_execute_); layout->addLayout(task_buttons);
+  task_status_ = new QLabel("抓放规划：--", this); task_status_->setObjectName("pick_place_planning_status");
+  task_status_->setWordWrap(true); layout->addWidget(task_status_);
   status_ = new QLabel("未连接", this); status_->setObjectName("operator_status"); status_->setWordWrap(true); layout->addWidget(status_);
   connect(pose_apply_, &QPushButton::clicked, this, [this] {
     if (!actual_) return;
@@ -112,12 +115,26 @@ OperatorPanel::OperatorPanel(QWidget* parent) : Panel(parent) {
   connect(limits_apply_, &QPushButton::clicked, this, &OperatorPanel::applyLimits);
   connect(tcp_limit_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { limits_dirty_ = true; invalidate(); });
   connect(requested_scale_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { limits_dirty_ = true; invalidate(); });
-  connect(object_source_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { received_object_ = false; });
+  connect(task_replan_, &QPushButton::clicked, this, [this] {
+    if (!replan_client_ || !replan_client_->service_is_ready()) { notice("重新规划服务未就绪"); return; }
+    replan_pending_ = true;
+    task_replan_->setEnabled(false); task_execute_->setEnabled(false);
+    task_status_->setText("抓放规划：采集当前状态与目标");
+    replan_client_->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>(), [this](rclcpp::Client<std_srvs::srv::Trigger>::SharedFuture f) {
+      replan_pending_ = false;
+      try {
+        const auto r = f.get();
+        task_status_->setText(QString(r->success ? "抓放规划：就绪" : "抓放规划：失败 · ") +
+          (r->success ? QString() : QString::fromStdString(r->message)));
+        notice(r->success ? "新抓放规划已生成，等待执行" : QString::fromStdString(r->message));
+      } catch (const std::exception& e) { task_status_->setText(QString("抓放规划：服务异常 · ") + e.what()); }
+    });
+  });
   connect(task_execute_, &QPushButton::clicked, this, [this] {
     if (!task_client_ || !task_client_->service_is_ready()) { notice("Pick & Place 服务未就绪"); return; }
-    task_execute_->setEnabled(false);
+    task_request_pending_ = true; task_execute_->setEnabled(false);
     task_client_->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>(), [this](rclcpp::Client<std_srvs::srv::Trigger>::SharedFuture f) {
-      task_execute_->setEnabled(true); const auto r = f.get(); notice(QString(r->success ? "任务已接受：" : "任务拒绝：") + QString::fromStdString(r->message));
+      task_request_pending_ = false; const auto r = f.get(); notice(QString(r->success ? "任务已接受：" : "任务拒绝：") + QString::fromStdString(r->message));
     });
   });
   connect(&timer_, &QTimer::timeout, this, &OperatorPanel::tick);
@@ -133,7 +150,9 @@ void OperatorPanel::onInitialize() {
   auto qos = rclcpp::QoS(1).reliable().transient_local();
   auto publisher = [this, &qos](const std::string& suffix) { return node_->create_publisher<geometry_msgs::msg::PoseStamped>(std::string(PREFIX) + suffix, qos); };
   current_pub_ = publisher("current_pose"); goal_pub_ = publisher("goal_pose"); requested_pub_ = publisher("ik_target_pose");
-  object_base_pub_ = publisher("object_in_base"); object_tcp_pub_ = publisher("object_in_tcp");
+  // Live observations must not be replayed as retained task snapshots.
+  object_base_pub_ = node_->create_publisher<geometry_msgs::msg::PoseStamped>(std::string(PREFIX) + "object_in_base", 10);
+  object_tcp_pub_ = node_->create_publisher<geometry_msgs::msg::PoseStamped>(std::string(PREFIX) + "object_in_tcp", 10);
   goal_joints_pub_ = node_->create_publisher<sensor_msgs::msg::JointState>(std::string(PREFIX) + "goal_joints", qos);
   status_pub_ = node_->create_publisher<std_msgs::msg::String>(std::string(PREFIX) + "panel_status", qos);
   limits_pub_ = node_->create_publisher<std_msgs::msg::String>(std::string(PREFIX) + "planning_limits", qos);
@@ -141,8 +160,23 @@ void OperatorPanel::onInitialize() {
     last_joints_ = *p; joints_received_ = std::chrono::steady_clock::now(); received_joints_ = true;
   });
   input_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(std::string(PREFIX) + "set_goal_pose", 10, [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr p) { applyPose(*p); });
-  object_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>("/object_pose", rclcpp::SensorDataQoS(), [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr p) { receiveObject(*p, false); });
-  truth_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>("/pick_place/sim/object_pose", 10, [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr p) { receiveObject(*p, true); });
+  live_object_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>("/perception/object_pose_live", rclcpp::SensorDataQoS(), [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr p) { receiveObject(*p); });
+  // Per-frame target_visible is diagnostic. Expire the last actual observation
+  // after the bounded hold below instead of clearing on an individual miss.
+  replan_client_ = node_->create_client<std_srvs::srv::Trigger>("/pick_place/replan");
+  planner_client_ = node_->create_client<std_srvs::srv::Trigger>("/pick_place/plan");
+  planning_status_sub_ = node_->create_subscription<std_msgs::msg::String>("/pick_place/planning_status", qos,
+    [this](std_msgs::msg::String::ConstSharedPtr message) {
+      try {
+        const auto report = YAML::Load(message->data);
+        const auto state = report["state"].as<std::string>();
+        const auto detail = report["detail"].as<std::string>();
+        mtc_planning_ = state == "waiting" || state == "planning";
+        const QString label = state == "ready" ? "就绪" : state == "failed" ? "失败" : state == "planning" ? "规划中" : "等待输入";
+        mtc_status_text_ = "抓放规划：" + label + (state == "failed" ? " · " + QString::fromStdString(detail) : QString());
+        task_status_->setText(mtc_status_text_);
+      } catch (const YAML::Exception&) { /* Ignore malformed diagnostics. */ }
+    });
   task_client_ = node_->create_client<std_srvs::srv::Trigger>("/pick_place/execute");
   QTimer::singleShot(0, this, [this] {
     auto* dock = qobject_cast<QDockWidget*>(parentWidget());
@@ -245,6 +279,7 @@ void OperatorPanel::guardNativeControls() {
 bool OperatorPanel::eventFilter(QObject* obj, QEvent* event) {
   if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::KeyPress) {
     if (obj == execute_ || obj == plan_ || obj == plan_execute_) {
+      if (replan_pending_ && (obj == execute_ || obj == plan_execute_)) { notice("抓放重新规划中"); return true; }
       if (!initialized_ || !freshJoints() || !goal_valid_ || limits_dirty_ || !limits_supported_ ||
           display_->getCurrentPlanningGroup() != group_name_ || (obj == execute_ && !plan_valid_)) {
         notice("未就绪或计划已过期"); return true;
@@ -300,12 +335,13 @@ void OperatorPanel::applyJoints() {
 }
 void OperatorPanel::syncGoal() {
   if (!initialized_ || !display_ || display_->getCurrentPlanningGroup() != group_name_) return;
-  const auto goal = display_->getQueryGoalState(); if (!goal) return;
-  std::vector<double> q; goal->copyJointGroupPositions(group_, q);
+  const auto query_goal = display_->getQueryGoalState(); if (!query_goal) return;
+  moveit::core::RobotState goal(*query_goal); goal.update();
+  std::vector<double> q; goal.copyJointGroupPositions(group_, q);
   if (q.size() == last_goal_.size() && std::equal(q.begin(), q.end(), last_goal_.begin(), [](double a, double b) { return std::abs(a-b) < 1e-7; })) return;
   last_goal_ = q; invalidate();
-  goal_valid_ = goal->satisfiesBounds(group_) && !display_->getPlanningSceneRO()->isStateColliding(*goal, group_name_);
-  const auto t = goal->getGlobalLinkTransform(base_).inverse() * goal->getGlobalLinkTransform(tcp_);
+  goal_valid_ = goal.satisfiesBounds(group_) && !display_->getPlanningSceneRO()->isStateColliding(goal, group_name_);
+  const auto t = goal.getGlobalLinkTransform(base_).inverse() * goal.getGlobalLinkTransform(tcp_);
   displayPose(1, t); const auto values = xyzrpy(t);
   for (size_t i = 0; i < 6; ++i) { QSignalBlocker b(pose_edits_[i]); pose_edits_[i]->setValue(values[i]); }
   for (size_t i = 0; i < q.size(); ++i) { QSignalBlocker b(joint_edits_[i]); joint_edits_[i]->setValue(q[i]); }
@@ -315,9 +351,13 @@ void OperatorPanel::syncGoal() {
 }
 void OperatorPanel::applyLimits() {
   if (!initialized_ || !limits_supported_) { notice("限速模型不支持"); return; }
-  cap_ = 1.0; double tcp_bound = 0;
-  for (size_t i = 0; i < vmax_.size(); ++i) { cap_ = std::min(cap_, limit_edits_[i]->value()/vmax_[i]); tcp_bound += radii_[i]*vmax_[i]; }
-  if (tcp_limit_->value() > 0 && tcp_bound > 0) cap_ = std::min(cap_, tcp_limit_->value()/tcp_bound);
+  joint_cap_ = 1.0; tcp_bound_ = 0.0;
+  for (size_t i = 0; i < vmax_.size(); ++i) {
+    joint_cap_ = std::min(joint_cap_, limit_edits_[i]->value()/vmax_[i]);
+    tcp_bound_ += radii_[i]*vmax_[i];
+  }
+  cap_ = std::min(1.0, joint_cap_);
+  if (tcp_limit_->value() > 0 && tcp_bound_ > 0) cap_ = std::min(cap_, tcp_limit_->value()/tcp_bound_);
   cap_ = std::floor(cap_*1e6)/1e6;
   if (cap_ < 1e-6) { limits_dirty_ = true; invalidate(); notice("限速低于支持精度"); return; }
   // Keep the user's request separate from the constrained value. Reusing the
@@ -328,6 +368,7 @@ void OperatorPanel::applyLimits() {
 void OperatorPanel::publishLimits() {
   QJsonObject data; QJsonArray requested, effective, radii, names;
   const double scale = native_scale_->value();
+  const double tcp_scale_cap = tcp_limit_->value() > 0 && tcp_bound_ > 0 ? tcp_limit_->value()/tcp_bound_ : 1.0;
   for (size_t i = 0; i < vmax_.size(); ++i) {
     requested.append(limit_edits_[i]->value()); effective.append(vmax_[i]*scale); radii.append(radii_[i]); names.append(QString::fromStdString(variables_[i]));
     joints_->item(i, 5)->setText(QString::number(vmax_[i]*scale, 'f', 6));
@@ -335,14 +376,24 @@ void OperatorPanel::publishLimits() {
   data["joint_names"] = names; data["requested_rad_s"] = requested; data["effective_rad_s"] = effective;
   data["jacobian_radius_bounds_m"] = radii; data["tcp_translation_m_s"] = tcp_limit_->value(); data["native_velocity_scaling"] = scale;
   data["requested_velocity_scaling"] = requested_scale_->value(); data["maximum_velocity_scaling"] = cap_;
+  data["joint_velocity_scale_cap"] = joint_cap_; data["tcp_geometry_bound_m_s_at_scale_1"] = tcp_bound_;
+  data["tcp_velocity_scale_cap"] = tcp_scale_cap;
   data["tcp_limit_enabled"] = tcp_limit_->value() > 0;
   data["scope"] = "this RViz native MotionPlanning only; conservative common scaling";
   std_msgs::msg::String msg; msg.data = QJsonDocument(data).toJson(QJsonDocument::Compact).toStdString(); limits_pub_->publish(msg);
-  limits_label_->setText(QString("生效倍率 %1 / 约束上限 %2").arg(scale, 0, 'f', 6).arg(cap_, 0, 'f', 6));
+  QString limiter = "规划倍率";
+  if (joint_cap_ < 1.0 && joint_cap_ <= tcp_scale_cap) limiter = "关节上限";
+  else if (tcp_limit_->value() > 0 && tcp_scale_cap < 1.0) limiter = "TCP几何上限";
+  limits_label_->setText(QString("倍率 %1 / 可用上限 %2（%3）")
+      .arg(scale, 0, 'f', 6).arg(cap_, 0, 'f', 6).arg(limiter));
 }
-void OperatorPanel::receiveObject(const geometry_msgs::msg::PoseStamped& p, bool truth) {
-  if (truth != (object_source_->currentIndex() == 1)) return;
-  object_ = p; object_received_ = std::chrono::steady_clock::now(); received_object_ = true;
+void OperatorPanel::receiveObject(const geometry_msgs::msg::PoseStamped& p) {
+  const auto now = std::chrono::steady_clock::now();
+  const double period = std::chrono::duration<double>(now-object_received_).count();
+  if (received_object_ && period > 0 && period < 2.0)
+    object_period_sec_ = .8*object_period_sec_ + .2*period;
+  object_ = p; object_received_ = now; received_object_ = true;
+  object_pending_ = true;
 }
 void OperatorPanel::displayPose(int row, const Eigen::Isometry3d& t) {
   const auto values = xyzrpy(t); for (int c = 0; c < 6; ++c) poses_->item(row, c)->setText(QString::number(values[c], 'f', 5));
@@ -353,10 +404,25 @@ void OperatorPanel::notice(const QString& message) {
 }
 void OperatorPanel::tick() {
   executor_.spin_some(std::chrono::milliseconds(2));
-  if (++ticks_ % 5) return;
+  const bool planner_ready = planner_client_ && planner_client_->service_is_ready();
+  const bool replan_ready = replan_client_ && replan_client_->service_is_ready();
+  const bool execute_ready = task_client_ && task_client_->service_is_ready();
+  const bool request_pending = replan_pending_ || task_request_pending_;
+  task_replan_->setEnabled(!request_pending && !mtc_planning_ && planner_ready && replan_ready);
+  task_execute_->setEnabled(!request_pending && !mtc_planning_ && planner_ready && execute_ready);
+  if (!request_pending) {
+    if (!replan_ready && !execute_ready) task_status_->setText("抓放：执行服务未启动（基础场景无此服务）");
+    else if (!planner_ready) task_status_->setText("抓放：MTC 规划服务未启动，请检查启动日志");
+    else task_status_->setText(mtc_status_text_);
+  }
+  if (++ticks_ % 2) return;
   if (!bindDisplay()) return;
+  // Signal notifications cover normal RViz edits. This low-rate check also
+  // recovers if a target update notification is missed during reconfiguration.
+  syncGoal();
   if (!freshJoints()) {
     for (int c = 0; c < 6; ++c) poses_->item(0, c)->setText("反馈过期/缺失");
+    for (int row : {2, 3}) for (int c = 0; c < 6; ++c) poses_->item(row, c)->setText("反馈过期/缺失");
     for (size_t i = 0; i < variables_.size(); ++i) joints_->item(i, 1)->setText("--");
     guardNativeControls(); return;
   }
@@ -367,13 +433,17 @@ void OperatorPanel::tick() {
   for (size_t i = 0; i < variables_.size(); ++i) joints_->item(i, 1)->setText(QString::number(actual_->getVariablePosition(variables_[i]), 'f', 5));
   try {
     const double age = (node_->now() - rclcpp::Time(object_.header.stamp, node_->get_clock()->get_clock_type())).seconds();
-    if (!received_object_ || age < -0.1 || age > 2.0 || std::chrono::duration<double>(std::chrono::steady_clock::now()-object_received_).count() > 2.0) throw std::runtime_error("物体输入过期/缺失");
-    auto base_object = inBase(object_); auto tcp_object = tcp_base.inverse()*base_object;
-    displayPose(2, base_object); displayPose(3, tcp_object);
-    auto b = stamped(base_object, base_); b.header.stamp = object_.header.stamp; object_base_pub_->publish(b);
-    object_tcp_pub_->publish(stamped(tcp_object, tcp_));
+    const double hold = std::clamp(4*object_period_sec_, 1.5, 2.0);
+    if (!received_object_ || age < -0.1 || age > hold || std::chrono::duration<double>(std::chrono::steady_clock::now()-object_received_).count() > hold) throw std::runtime_error("物体输入过期/缺失");
+    if (object_pending_) {
+      auto base_object = inBase(object_); auto tcp_object = tcp_base.inverse()*base_object;
+      displayPose(2, base_object); displayPose(3, tcp_object);
+      auto b = stamped(base_object, base_); b.header.stamp = object_.header.stamp; object_base_pub_->publish(b);
+      auto t = stamped(tcp_object, tcp_); t.header.stamp = object_.header.stamp; object_tcp_pub_->publish(t);
+      object_pending_ = false;
+    }
   } catch (const std::exception&) {
-    for (int row : {2, 3}) for (int c = 0; c < 6; ++c) poses_->item(row, c)->setText("输入/TF过期");
+    for (int row : {2, 3}) for (int c = 0; c < 6; ++c) poses_->item(row, c)->setText("未识别/输入过期");
   }
   guardNativeControls();
 }

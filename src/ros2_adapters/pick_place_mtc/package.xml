@@ -21,6 +21,7 @@
   <exec_depend>moveit_task_constructor_core</exec_depend>
   <depend>rclcpp</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>sensor_msgs</depend>
   <depend>yaml-cpp</depend>
   <depend>openssl</depend>

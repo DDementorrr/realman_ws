@@ -18,7 +18,6 @@ from moveit_msgs.msg import CollisionObject, MoveItErrorCodes, PlanningScene, Pl
 from moveit_msgs.srv import ApplyPlanningScene, GetPlanningScene
 from moveit_task_constructor_msgs.action import ExecuteTaskSolution
 from moveit_task_constructor_msgs.msg import Solution, TaskDescription
-from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -33,8 +32,8 @@ from pick_place_runtime import (
     scene_revision_status,
 )
 
-from ros_action_backend import RosActionBackend
-from execution_fault_latch import ExecutionFaultLatch
+from pick_place_moveit import RosActionBackend, SerializedActionClient
+from pick_place_runtime.execution_fault_latch import ExecutionFaultLatch
 from pick_place_runtime.input_gate import InputGate
 from pick_place_mtc import candidate_contract
 from rcl_interfaces.srv import GetParameters
@@ -98,6 +97,7 @@ class PickPlaceExecution(Node):
             os.path.expanduser("~/.ros/pick_place_execution_fault.json"))
         self.perception_model_hash = None
         self.candidate_report = None
+        self.planning_status = None
         self.active_candidate_id = None
         self.joint_feedback_wall = 0.
         self.joint_feedback_ros = 0.
@@ -121,6 +121,7 @@ class PickPlaceExecution(Node):
         self.table_contact_samples = 0
         self.link6_contact_samples = 0
         self.busy = False
+        self.replanning = False
         self.fault_latch = None
         try:
             self.fault_latch = ExecutionFaultLatch(
@@ -147,6 +148,7 @@ class PickPlaceExecution(Node):
         if initial_state_topic:
             self.create_subscription(Bool, initial_state_topic, self.on_initial_state_ready, qos)
         self.create_subscription(String, "/pick_place/planning_metrics", self.on_metrics, qos)
+        self.create_subscription(String, "/pick_place/planning_status", self.on_planning_status, qos)
         self.create_subscription(Solution, "/pick_place/solution", self.on_solution, qos)
         self.create_subscription(TaskDescription, "/pick_place/task_description", self.on_description, qos)
         self.create_subscription(String, "/pick_place/sim/attachment_state", self.on_sim_state, qos)
@@ -164,7 +166,7 @@ class PickPlaceExecution(Node):
                                  self.on_candidate_scene_revision, qos)
         self.status_pub = self.create_publisher(String, "/pick_place/execution_status", qos)
         self.success_pub = self.create_publisher(Bool, "/pick_place/execution_success", qos)
-        self.action = ActionClient(self, ExecuteTaskSolution, "/execute_task_solution")
+        self.action = SerializedActionClient(self, ExecuteTaskSolution, "/execute_task_solution")
         self.execution_backend = RosActionBackend(self.action, self.build_goal)
         self.coordinator = ExecutionCoordinator(
             self.execution_backend, segment_timeout=180.0, cancel_timeout=10.0)
@@ -179,6 +181,9 @@ class PickPlaceExecution(Node):
             node: self.create_client(GetParameters, f"/{node}/get_parameters", callback_group=self.reset_group)
             for node in ("plan_pick_place", "move_group", "depth_obstacles")}
         self.apply_client = self.create_client(ApplyPlanningScene, "/apply_planning_scene")
+        self.plan_client = self.create_client(Trigger, "/pick_place/plan", callback_group=self.reset_group)
+        self.create_service(Trigger, "/pick_place/replan", self.replan,
+                            callback_group=self.reset_group)
         self.create_service(Trigger, "/pick_place/execute", self.trigger,
                             callback_group=self.reset_group)
         self.create_service(Trigger, "/pick_place/cancel", self.cancel_execution)
@@ -198,6 +203,24 @@ class PickPlaceExecution(Node):
             digest = None
         with self.lock:
             self.perception_model_hash = digest
+
+    def on_planning_status(self, message):
+        try:
+            status = yaml.safe_load(message.data)
+            if (not isinstance(status, dict)
+                    or status.get('state') not in ('waiting', 'planning', 'ready', 'failed')
+                    or not isinstance(status.get('detail'), str)):
+                raise ValueError('invalid planning status')
+        except (ValueError, yaml.YAMLError) as error:
+            self.get_logger().warning(f"Planning status rejected: {error}")
+            return
+        with self.lock:
+            self.planning_status = status
+            if status['state'] != 'ready':
+                # Diagnostics never authorize motion or replace the binding contract.
+                self.candidate_report = None
+                self.solution = None
+                self.description = None
 
     def on_metrics(self, message):
         try:
@@ -308,19 +331,32 @@ class PickPlaceExecution(Node):
             scene_ok, _ = scene_revision_status(
                 self.candidate_scene_revision, self.scene_revision, self.scene_ready,
                 self.scene_revision_seen)
-            return (all((self.solution, self.description, self.gazebo_pose,
+            status_ok = (self.planning_status is None or (
+                self.planning_status['state'] == 'ready' and self.candidate_report is not None
+                and self.planning_status['detail'] == self.candidate_report.get('selected_id')))
+            return (not self.replanning and status_ok and all((self.solution, self.description, self.gazebo_pose,
                          self.place_pose, self.pick_pose))
                     and self.sim_state == "detached" and scene_ok and self.initial_state_ready
                     and self.input_gate.status()[0] and self.candidate_report is not None)
 
     def readiness_detail(self):
         with self.lock:
+            if self.replanning:
+                return "MTC replanning in progress"
+            if self.planning_status is not None:
+                if self.planning_status['state'] != 'ready':
+                    return f"planner_{self.planning_status['state']}: {self.planning_status['detail']}"
+                if self.candidate_report is not None and self.planning_status['detail'] != self.candidate_report.get('selected_id'):
+                    return "candidate_does_not_match_planning_status"
             if not self.initial_state_ready:
                 return 'initial_robot_state_not_confirmed'
             allowed, reason = self.input_gate.status()
             if not allowed:
                 return reason
             if self.candidate_report is None:
+                if self.planning_status is not None:
+                    return (f"planner_{self.planning_status['state']}: "
+                            f"{self.planning_status['detail']}")
                 return "candidate_binding_missing_or_unsupported"
             if not all((self.solution, self.description, self.gazebo_pose,
                         self.place_pose, self.pick_pose)):
@@ -395,6 +431,55 @@ class PickPlaceExecution(Node):
         response.message = "Pick and Place execution started"
         return response
 
+    def replan(self, _request, response):
+        with self.lock:
+            if self.execution_fault is not None:
+                response.message = "Execution outcome is fault-latched; replanning cannot clear it"
+                return response
+            if self.busy or self.replanning:
+                response.message = "Task execution, reset or replanning already running"
+                return response
+            if self.sim_state != "detached":
+                response.message = "Object must be confirmed detached before replanning"
+                return response
+            if not self.plan_client.service_is_ready():
+                response.message = "MTC planning service unavailable; restart the updated launch"
+                return response
+            self.replanning = True
+            self.planning_status = {'state': 'waiting', 'detail': 'replan requested'}
+            self.started_automatically = True  # Explicit replans always wait for a separate execute.
+            # A failed attempt must never fall back to the previous candidate.
+            self.candidate_report = self.solution = self.description = None
+        self.publish_status("MTC replanning from current feedback and target snapshot")
+        try:
+            future = self.plan_client.call_async(Trigger.Request())
+            # The request can span many MTC candidates. Keep the interlock until
+            # the actual response, rather than treating a local timeout as stop.
+            while rclpy.ok() and not future.done():
+                time.sleep(0.05)
+            if not future.done():
+                raise RuntimeError("ROS shutdown while planning outcome is unknown")
+            result = future.result()
+            if result is None:
+                raise RuntimeError("MTC returned no planning response")
+            response.success, response.message = result.success, result.message
+            if not result.success:
+                with self.lock:
+                    self.candidate_report = self.solution = self.description = None
+                    if self.planning_status is None or self.planning_status['state'] != 'failed':
+                        self.planning_status = {'state': 'failed', 'detail': result.message}
+            self.publish_status(("MTC replanning complete: " if result.success else "MTC replanning failed: ") + result.message)
+        except Exception as error:
+            response.message = str(error)
+            with self.lock:
+                self.candidate_report = self.solution = self.description = None
+                self.planning_status = {'state': 'failed', 'detail': str(error)}
+            self.publish_status("MTC replanning failed: " + str(error))
+        finally:
+            with self.lock:
+                self.replanning = False
+        return response
+
     def verify_candidate_parameters(self, report):
         expected = candidate_contract.expected_parameters(report, 'planner_parameters')
         model = {name: value for name,value in expected.items()
@@ -434,8 +519,8 @@ class PickPlaceExecution(Node):
                     "Cannot reset while execution outcome is fault-latched; "
                     "supervised recovery is not implemented")
                 return response
-            if self.busy:
-                response.message = "Cannot reset while Pick and Place execution is running"
+            if self.busy or self.replanning:
+                response.message = "Cannot reset while execution or replanning is running"
                 return response
             self.busy = True
         try:

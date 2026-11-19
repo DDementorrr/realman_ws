@@ -1,5 +1,6 @@
 """Stage 5: contact-only scene with an independent Gazebo Harmonic RGB-D camera."""
 
+import os
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
@@ -17,9 +18,12 @@ def generate_launch_description():
     physical = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(sim_share / "launch" / "physical_pick_place.launch.py")),
         launch_arguments={
+            **{name: LaunchConfiguration(name) for name in ('publish_table', 'environment_ready_topic', 'initial_state_ready_topic', 'perception_ready_topic', 'perception_heartbeat_timeout', 'candidate_config', 'candidate_archive', 'candidate_binding_files', 'planning_candidates', 'wrist_camera_sensor')},
+            "target_capture_service": LaunchConfiguration("target_capture_service"),
             "headless": LaunchConfiguration("headless"),
             "use_rviz": LaunchConfiguration("use_rviz"),
             "auto_execute": LaunchConfiguration("auto_execute"),
+            "execution_fault_latch_file": LaunchConfiguration("execution_fault_latch_file"),
             "scene_file": LaunchConfiguration("scene_file"),
             "grip_target": LaunchConfiguration("grip_target"),
             "pick_place_attachment": LaunchConfiguration("pick_place_attachment"),
@@ -71,9 +75,22 @@ def generate_launch_description():
                    "--child-frame-id", "camera_color_optical_frame"],
     )
     return LaunchDescription([
+        DeclareLaunchArgument("publish_table", default_value="true"),
+        DeclareLaunchArgument("environment_ready_topic", default_value=""),
+        DeclareLaunchArgument("initial_state_ready_topic", default_value=""),
+        DeclareLaunchArgument("perception_ready_topic", default_value=""),
+        DeclareLaunchArgument("perception_heartbeat_timeout", default_value="1.0"),
+        DeclareLaunchArgument("candidate_config", default_value=str(Path(get_package_share_directory("pick_place_mtc")) / "config/baseline_candidates.yaml")),
+        DeclareLaunchArgument("candidate_archive", default_value=""),
+        DeclareLaunchArgument("candidate_binding_files", default_value="[]"),
+        DeclareLaunchArgument("planning_candidates", default_value="5"),
+        DeclareLaunchArgument("wrist_camera_sensor", default_value="true"),
+        DeclareLaunchArgument("target_capture_service", default_value=""),
         DeclareLaunchArgument("headless", default_value="false"),
         DeclareLaunchArgument("use_rviz", default_value="true"),
         DeclareLaunchArgument("auto_execute", default_value="false"),
+        DeclareLaunchArgument("execution_fault_latch_file",
+                              default_value=os.path.expanduser("~/.ros/pick_place_execution_fault.json")),
         DeclareLaunchArgument("grip_target", default_value="0.40"),
         DeclareLaunchArgument("pick_place_attachment", default_value="false"),
         DeclareLaunchArgument("physical_grasp", default_value="true"),

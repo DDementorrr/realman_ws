@@ -54,6 +54,7 @@ def generate_launch_description():
         }.items(),
     )
     return LaunchDescription([
+        DeclareLaunchArgument("target_capture_service", default_value=""),
         DeclareLaunchArgument("headless", default_value="false"),
         DeclareLaunchArgument("use_rviz", default_value="true"),
         DeclareLaunchArgument("pick_place_attachment", default_value="false"),
@@ -101,6 +102,8 @@ def generate_launch_description():
                         # Bind overrides to this planner; unqualified rules
                         # can lose to name-scoped task YAML on Humble.
                         Parameter("plan_pick_place:use_sim_time", value=True),
+                        Parameter("plan_pick_place:keep_alive", value=True),
+                        Parameter("plan_pick_place:target_capture_service", value=LaunchConfiguration("target_capture_service"), value_type=str),
                         Parameter("plan_pick_place:trajectory_execution.allowed_execution_duration_scaling", value=5.0),
                         *[Parameter('plan_pick_place:'+name, value=LaunchConfiguration(name), value_type=kind) for name, kind in {
                 "planning_candidates": int,

@@ -12,6 +12,8 @@ from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import Pose
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.msg import Constraints, PositionConstraint, OrientationConstraint
+from moveit_msgs.msg import PlanningSceneComponents
+from moveit_msgs.srv import GetPlanningScene
 from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import Bool
 
@@ -23,6 +25,7 @@ def main():
     # Ry(pi/2) * Rz(pi/2): optical Z faces base +X while the open
     # fingers rotate out of the top marker's viewing direction.
     node.declare_parameter('observation_quaternion', [0.5, 0.5, 0.5, 0.5])
+    node.declare_parameter('scene_object_ids', rclpy.Parameter.Type.STRING_ARRAY)
     qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                      reliability=ReliabilityPolicy.RELIABLE)
     publisher = node.create_publisher(Bool, '/pick_place/observation_ready', qos)
@@ -32,6 +35,22 @@ def main():
     try:
         if not client.wait_for_server(timeout_sec=90):
             raise RuntimeError('MoveGroup unavailable for wrist observation')
+        required = set(node.get_parameter('scene_object_ids').value or [])
+        if required:
+            query = node.create_client(GetPlanningScene, '/get_planning_scene')
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                if query.wait_for_service(timeout_sec=1):
+                    request = GetPlanningScene.Request()
+                    request.components.components = PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
+                    future = query.call_async(request)
+                    rclpy.spin_until_future_complete(node, future, timeout_sec=2)
+                    if future.done() and future.result() is not None and required <= {
+                            obj.id for obj in future.result().scene.world.collision_objects}:
+                        break
+                rclpy.spin_once(node, timeout_sec=.1)
+            else:
+                raise RuntimeError('Workbench/obstacle geometry unavailable for observation planning')
         # The camera sits behind the fingertips: open before moving to the
         # observation pose to avoid imaging the rubber pads at close range.
         if not hand.wait_for_server(timeout_sec=30):

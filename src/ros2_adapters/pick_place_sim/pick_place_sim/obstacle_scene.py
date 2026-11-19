@@ -87,8 +87,9 @@ def generate_scene(workbench, task, mount, config, destination):
     if len(offset) != 3 or not all(math.isfinite(x) for x in offset):
         raise ValueError('robot mount translation requires three finite numbers')
     task_data = yaml.safe_load(Path(task).read_text())['known_pick_place_scene']['ros__parameters']
-    if task_data['frame_id'] != 'world' or task_data['object_id'] != 'pick_object':
-        raise ValueError('task requires world frame and pick_object ID')
+    if task_data['frame_id'] not in ('world', frame) or task_data['object_id'] != 'pick_object':
+        raise ValueError('task requires world/base_link frame and pick_object ID')
+    task_offset = offset if task_data['frame_id'] == 'world' else (0., 0., 0.)
     for key, count in (('object_size', 3), ('object_pose', 6), ('place_pose', 6)):
         vector = task_data[key]
         if (not isinstance(vector, list) or len(vector) != count
@@ -100,14 +101,14 @@ def generate_scene(workbench, task, mount, config, destination):
     zones = []
     for key in ('object_pose', 'place_pose'):
         pose = task_data[key]
-        bottom = pose[2]-offset[2]-task_data['object_size'][2]/2
-        footprint = tuple((pose[i]-offset[i]-task_data['object_size'][i]/2,
-                           pose[i]-offset[i]+task_data['object_size'][i]/2) for i in range(2))
+        bottom = pose[2]-task_offset[2]-task_data['object_size'][2]/2
+        footprint = tuple((pose[i]-task_offset[i]-task_data['object_size'][i]/2,
+                           pose[i]-task_offset[i]+task_data['object_size'][i]/2) for i in range(2))
         if not any(abs(bottom-(s.pose[2]+s.size[2]/2)) < 1e-8 and all(
                 lo >= sl and hi <= sh for (lo, hi), (sl, sh) in zip(footprint, rect(s))) for s in supports):
             raise ValueError(f'{key} is not supported by the configured workbench')
-        zones.append(tuple((pose[i]-offset[i]-task_data['object_size'][i]/2-margin,
-                            pose[i]-offset[i]+task_data['object_size'][i]/2+margin) for i in range(2)))
+        zones.append(tuple((pose[i]-task_offset[i]-task_data['object_size'][i]/2-margin,
+                            pose[i]-task_offset[i]+task_data['object_size'][i]/2+margin) for i in range(2)))
 
     def violations(box, others):
         bounds = rect(box)

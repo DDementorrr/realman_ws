@@ -1,8 +1,9 @@
-"""Stage 1: frozen U workbench, public scene owner, existing fixed execution."""
+"""U workbench with visual target localization and physical-contact grasping."""
 
 import os
 from pathlib import Path
 import tempfile
+import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -11,7 +12,6 @@ from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription,
 from launch.event_handlers import OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
 
 from pick_place_sim.workbench_world import generate_world
 
@@ -25,7 +25,7 @@ def setup(context):
         frozen_geometry = Path(temporary.name) / "geometry.yaml"
         frozen_geometry.write_bytes(Path(geometry).read_bytes())
         world = generate_world(
-            gazebo / "worlds/rm65b_pick_place_fixed.sdf", frozen_geometry,
+            gazebo / "worlds/rm65b_pick_place_physical.sdf", frozen_geometry,
             gazebo / "urdf/rm65b_ctm2f110_gz.urdf.xacro", Path(temporary.name) / "world.sdf")
     except Exception:
         temporary.cleanup()
@@ -35,22 +35,21 @@ def setup(context):
         temporary.cleanup()
         return []
 
+    scene_config = Path(temporary.name) / 'scene_sync.yaml'
+    scene_config.write_text(yaml.safe_dump({'pick_place_scene_sync': {'ros__parameters': {
+        'static_scene_file': str(frozen_geometry), 'allowed_ids': ['pick_object'],
+        'required_ids': ['pick_object'], 'use_sim_time': True}}}))
     execute = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(Path(get_package_share_directory("pick_place_sim")) /
-                                          "launch/execute_pick_place.launch.py")),
+                                          "launch/vision_pick_place.launch.py")),
         launch_arguments={
             **{name: LaunchConfiguration(name) for name in
                ("headless", "use_rviz", "auto_execute", "execution_fault_latch_file")},
             "world_file": str(world), "publish_table": "false",
-            "environment_ready_topic": "/perception/scene_ready",
+            "scene_sync_config": str(scene_config),
         }.items())
     return [
         RegisterEventHandler(OnShutdown(on_shutdown=[OpaqueFunction(function=cleanup)])),
-        Node(package="pick_place_scene", executable="scene_sync", parameters=[{
-            "use_sim_time": True, "static_scene_file": str(frozen_geometry),
-            "observation_topic": "/workbench/collision_objects",
-            "allowed_ids": ["pick_table", "left_table", "right_table"],
-        }], output="screen"),
         execute,
     ]
 

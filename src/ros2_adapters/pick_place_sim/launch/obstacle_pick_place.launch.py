@@ -1,4 +1,4 @@
-"""Stage 2: archived fixed/random/benchmark geometry and startup preflight."""
+"""U-workbench obstacles with a visually observed target and physical contact."""
 
 import os
 import json
@@ -35,29 +35,30 @@ def setup(context):
     geometry, manifest = generate_scene(
         arg('workbench_file'), arg('scene_file'), gazebo / 'urdf/rm65b_ctm2f110_gz.urdf.xacro',
         config, archive)
-    # This stage retains the existing fixed object/attachment backend; reject
-    # custom task/world disagreement rather than planning from a false pose.
-    template = ET.parse(gazebo / 'worlds/rm65b_pick_place_fixed.sdf').find('world')
+    # Validate only the spawn/keepout fixture; it is never a target observation.
+    template = ET.parse(gazebo / 'worlds/rm65b_pick_place_physical.sdf').find('world')
     target = template.find("model[@name='pick_object']")
     place_marker = list(map(float, template.findtext("model[@name='place_zone']/pose").split()))
     task = manifest['task']
-    if (list(map(float, target.findtext('pose').split())) != task['object_pose']
+    frame_offset = manifest['world_to_base_translation'] if task['frame_id'] == 'base_link' else (0., 0., 0.)
+    fixture_world = [p+t for p,t in zip(task['object_pose'][:3], frame_offset)] + task['object_pose'][3:]
+    if (list(map(float, target.findtext('pose').split())) != fixture_world
             or list(map(float, target.findtext('link/visual/geometry/box/size').split())) != task['object_size']
             or task['place_pose'][:2] != place_marker[:2]
             or task['place_pose'][2] != task['object_pose'][2]):
-        raise ValueError('stage 2 fixed backend requires the unchanged known task poses and object size')
-    world = generate_world(gazebo / 'worlds/rm65b_pick_place_fixed.sdf', geometry,
+        raise ValueError('visual contact fixture must match physical world spawn and object dimensions')
+    if task.get('publish_known_object', True):
+        raise ValueError('FROZEN: known target publication is disabled; use vision_scene.yaml')
+    world = generate_world(gazebo / 'worlds/rm65b_pick_place_physical.sdf', geometry,
                            gazebo / 'urdf/rm65b_ctm2f110_gz.urdf.xacro', archive / 'world.sdf')
-    blocked = manifest['expected'] == 'blocked'
     source = arg('obstacle_source')
     if source not in ('snapshot', 'gazebo_truth', 'rgbd'):
         raise ValueError('obstacle_source must be snapshot, gazebo_truth or rgbd')
     if source in ('gazebo_truth', 'rgbd') and arg('auto_execute').lower() != 'false':
         raise ValueError('observed scenes require explicit execution; auto_execute must be false')
     if source == 'rgbd':
-        # Known task poses do not need fiducials or the raised visual-only
-        # place disk. Keep rendered depth consistent with physical geometry.
-        (archive/'rgbd_fixture.json').write_text(json.dumps(prepare_rgbd_fixture(world), indent=2))
+        # Preserve target fiducials for wrist ArUco; remove only the visual place disk.
+        (archive/'rgbd_fixture.json').write_text(json.dumps(prepare_rgbd_fixture(world, preserve_target_markers=True), indent=2))
     static_file = geometry
     extra = []
     required_ids = []
@@ -147,43 +148,47 @@ def setup(context):
         binding_files += [str(Path(perception['self_filter_model']).resolve())]
         if not perception.get('monitor_fixed_calibration', False):
             raise ValueError('stage6 fixed-camera candidates require monitor_fixed_calibration=true')
-    entry = 'plan_pick_place_sim.launch.py' if blocked else 'execute_pick_place.launch.py'
+    scene_params = {
+        'use_sim_time': True, 'static_scene_file': str(static_file),
+        'allowed_ids': ['pick_object', *required_ids],
+        'required_ids': ['pick_object', *required_ids],
+        'observation_topic': '/perception/collision_objects',
+    }
+    if source in ('gazebo_truth', 'rgbd'):
+        scene_params['input_ready_topic'] = ('/perception/obstacles_ready' if source == 'rgbd'
+                                             else '/obstacles/truth_ready')
+    if source == 'rgbd':
+        scene_params.update(max_primitives=1024, uncertainty_config=arg('uncertainty_config'),
+                            max_observation_age_sec=5.0, input_ready_timeout_sec=3.0)
+    scene_config = archive / 'scene_sync.yaml'
+    scene_config.write_text(yaml.safe_dump({'pick_place_scene_sync': {'ros__parameters': scene_params}}))
     arguments = {
         'headless': arg('headless'), 'use_rviz': arg('use_rviz'),
         'wrist_camera_sensor': arg('wrist_camera_sensor'),
         'world_file': str(world), 'scene_file': str(archive / 'task.yaml'),
         # RGB-D capture needs the separately managed target before the depth
         # scene is ready. The planner still waits for SceneSync ready/revision.
-        'publish_table': 'false', 'environment_ready_topic': '' if source == 'rgbd' else '/obstacles/startup_ready',
-        'grasp_spin': arg('grasp_spin'),
+        'publish_table': 'false', 'environment_ready_topic': '',
+        'initial_state_ready_topic': '/obstacles/startup_ready',
+        'scene_sync_config': str(scene_config),
+        'auto_execute': arg('auto_execute'),
+        'execution_fault_latch_file': arg('execution_fault_latch_file'),
         'candidate_config': arg('candidate_config'),
         'candidate_archive': str(archive/'candidates.yaml'),
         'planning_candidates': arg('planning_candidates'),
         'candidate_binding_files': json.dumps(binding_files),
     }
-    if not blocked:
-        arguments.update(auto_execute=arg('auto_execute'),
-                         execution_fault_latch_file=arg('execution_fault_latch_file'))
-        if source == 'rgbd':
-            arguments.update(perception_ready_topic='/perception/obstacles_ready',
-                             perception_heartbeat_timeout='3.0',
-                             initial_state_ready_topic='/obstacles/startup_ready')
+    if source == 'rgbd':
+        arguments.update(perception_ready_topic='/perception/obstacles_ready',
+                         perception_heartbeat_timeout='3.0')
     return [
-        LogInfo(msg=f'Stage 2 archive: {archive}; expected={manifest["expected"]}; '
-                f'execution={"REFUSED: " + str(manifest["reason"]) if blocked else "explicit trigger"}'),
-        Node(package='pick_place_scene', executable='scene_sync', output='screen', parameters=[{
-            'use_sim_time': True, 'static_scene_file': str(static_file),
-            **({'required_ids': required_ids, 'allowed_ids': required_ids,
-                'input_ready_topic': '/perception/obstacles_ready' if source == 'rgbd' else '/obstacles/truth_ready',
-                **({'max_primitives': 1024, 'uncertainty_config': arg('uncertainty_config'),
-                    'max_observation_age_sec': 5.0, 'input_ready_timeout_sec': 3.0} if source == 'rgbd' else {}),
-                'observation_topic': '/perception/collision_objects'} if source in ('gazebo_truth', 'rgbd') else
-               {'observation_topic': '/workbench/collision_objects'}),
-        }]),
+        LogInfo(msg=f'Obstacle scene: target=RGB-D ArUco; grasp=physical contact; '
+                f'obstacle_source={source}; archive={archive}; expected={manifest["expected"]}'),
         *extra,
         Node(package='pick_place_sim', executable='obstacle_preflight.py', output='screen',
-             parameters=[{'use_sim_time': True, 'archive': str(archive)}]),
-        IncludeLaunchDescription(PythonLaunchDescriptionSource(str(sim / 'launch' / entry)),
+             parameters=[{'use_sim_time': True, 'archive': str(archive),
+                          'provide_blocked_execution_service': False}]),
+        IncludeLaunchDescription(PythonLaunchDescriptionSource(str(sim / 'launch' / 'vision_pick_place.launch.py')),
                                  launch_arguments=arguments.items()),
     ]
 
@@ -193,7 +198,7 @@ def generate_launch_description():
         'headless': 'false', 'use_rviz': 'true', 'auto_execute': 'false',
         'execution_fault_latch_file': os.path.expanduser('~/.ros/pick_place_execution_fault.json'),
         'workbench_file': str(Path(share('pick_place_scene')) / 'config/u_workbench.yaml'),
-        'scene_file': str(Path(share('pick_place_demo')) / 'config/known_scene.yaml'),
+        'scene_file': str(Path(share('pick_place_demo')) / 'config/vision_scene.yaml'),
         'obstacle_config': str(Path(share('pick_place_sim')) / 'config/obstacles.yaml'),
         'obstacle_mode': '', 'obstacle_seed': '', 'obstacle_count': '', 'benchmark': '',
         'obstacle_source': 'snapshot',
@@ -201,11 +206,10 @@ def generate_launch_description():
         'camera_x': '0.55', 'camera_y': '0', 'camera_z': '1.20',
         'rgbd_sensor_config': '',
         'rgbd_update_rate': '15',
-        # External views keep the wrist collision model, without rendering an
-        # unused sixth RGB-D stream. Legacy wrist-vision launches stay enabled.
-        'wrist_camera_sensor': 'false',
+        # Wrist RGB-D remains active even with external obstacle cameras.
+        'wrist_camera_sensor': 'true',
         'rgbd_width': '640', 'rgbd_height': '480',
-        'grasp_spin': '0.0', 'planning_candidates': '5',
+        'planning_candidates': '5',
         'candidate_config': str(Path(share('pick_place_mtc'))/'config/baseline_candidates.yaml'),
         'scene_archive': '',
     }

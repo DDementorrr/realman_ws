@@ -32,6 +32,7 @@
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/u_int64.hpp>
+#include <std_srvs/srv/trigger.hpp>
 #include <pick_place_mtc/joint_motion_score.hpp>
 #include <pick_place_mtc/task_config.hpp>
 #include <pick_place_mtc/candidate_profile.hpp>
@@ -47,7 +48,15 @@ public:
     : node_(std::make_shared<rclcpp::Node>(
           "plan_pick_place", rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true)))
   {
+    if (!node_->has_parameter("keep_alive")) node_->declare_parameter("keep_alive", false);
+    if (!node_->has_parameter("target_capture_service")) node_->declare_parameter("target_capture_service", std::string(""));
     config_ = pick_place_mtc::TaskConfig::load(*node_);
+    service_group_ = node_->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
+    plan_service_ = node_->create_service<std_srvs::srv::Trigger>(
+      "/pick_place/plan", [this](const std_srvs::srv::Trigger::Request::SharedPtr,
+                                  std_srvs::srv::Trigger::Response::SharedPtr response) {
+        response->success = plan(response->message);
+      }, rmw_qos_profile_services_default, service_group_);
     joint_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
       "/joint_states", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::JointState::ConstSharedPtr message) {
         std::lock_guard<std::mutex> lock(feedback_mutex_);
@@ -72,6 +81,8 @@ public:
       "/pick_place/task_description", rclcpp::QoS(1).reliable().transient_local());
     metrics_pub_ = node_->create_publisher<std_msgs::msg::String>(
       "/pick_place/planning_metrics", rclcpp::QoS(1).reliable().transient_local());
+    status_pub_ = node_->create_publisher<std_msgs::msg::String>(
+      "/pick_place/planning_status", rclcpp::QoS(1).reliable().transient_local());
     candidate_revision_pub_ = node_->create_publisher<std_msgs::msg::UInt64>(
       "/pick_place/candidate_scene_revision", rclcpp::QoS(1).reliable().transient_local());
     scene_revision_sub_ = node_->create_subscription<std_msgs::msg::UInt64>(
@@ -96,15 +107,84 @@ public:
     return node_->get_node_base_interface();
   }
 
+  void status(const std::string& state, const std::string& detail)
+  {
+    YAML::Node report;
+    report["state"] = state;
+    report["detail"] = detail;
+    std_msgs::msg::String message;
+    message.data = YAML::Dump(report);
+    status_pub_->publish(message);
+    if (state == "failed") {
+      std_msgs::msg::Bool ready;
+      ready.data = false;
+      plan_ready_pub_->publish(ready);
+      // Deliver the failure to already connected consumers before orderly exit.
+      // A late subscriber must still use process logs; this is not an archive.
+      status_pub_->wait_for_all_acked(1s);
+    }
+  }
+
+  bool keep_alive() const { return node_->get_parameter("keep_alive").as_bool(); }
+
+  bool plan(std::string& detail)
+  {
+    std::unique_lock<std::mutex> lock(plan_mutex_, std::try_to_lock);
+    if (!lock.owns_lock()) { detail = "MTC planning already running"; return false; }
+    planning_active_.store(true);
+    ++attempt_;
+    std_msgs::msg::Bool ready;
+    ready.data = false;
+    plan_ready_pub_->publish(ready);
+    tasks_.clear();
+    try {
+      const bool success = run();
+      detail = success ? "MTC candidate ready; execute separately" : "No complete MTC candidate; see planning status";
+      planning_active_.store(false);
+      return success;
+    } catch (const std::exception& error) {
+      detail = error.what();
+      status("failed", detail);
+      RCLCPP_ERROR(node_->get_logger(), "%s", detail.c_str());
+      planning_active_.store(false);
+      return false;
+    } catch (...) {
+      planning_active_.store(false);
+      throw;
+    }
+  }
+
   bool run()
   {
-    task_.loadRobotModel(node_);
-    config_.validate_model(*task_.getRobotModel());
-    model_ = task_.getRobotModel();
+    status("waiting", "waiting for poses, joint feedback and collision scene");
+    config_ = pick_place_mtc::TaskConfig::load(*node_);
+    mtc::Task loader;
+    loader.loadRobotModel(node_);
+    config_.validate_model(*loader.getRobotModel());
+    model_ = loader.getRobotModel();
     geometry_msgs::msg::PoseStamped place_pose, target_pose;
     bool scene_ready = false;
     const auto deadline = std::chrono::steady_clock::now() +
       std::chrono::duration<double>(config_.input_wait_timeout_sec);
+    const auto revision_before_capture = scene_revision_.load();
+    std::optional<int64_t> captured_stamp;
+    const auto capture_service = node_->get_parameter("target_capture_service").as_string();
+    if (!capture_service.empty()) {
+      auto capture = node_->create_client<std_srvs::srv::Trigger>(capture_service);
+      while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline && !captured_stamp) {
+        if (capture->wait_for_service(100ms)) {
+          auto future = capture->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>());
+          if (future.wait_for(1s) != std::future_status::ready) {
+            capture->remove_pending_request(future);
+            throw std::runtime_error("target capture response timed out; request outcome unknown, retry explicitly");
+          }
+          const auto response = future.get();
+          if (response->success) captured_stamp = YAML::Load(response->message)["stamp_ns"].as<int64_t>();
+        }
+        if (!captured_stamp) std::this_thread::sleep_for(100ms);
+      }
+      if (!captured_stamp) throw std::runtime_error("No fresh camera target available for this planning request");
+    }
     while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline) {
       bool poses_ready = false;
       {
@@ -112,11 +192,13 @@ public:
         if (object_pose_ && place_pose_) {
           place_pose = *place_pose_;
           target_pose = *object_pose_;
-          poses_ready = true;
+          poses_ready = !captured_stamp ||
+            rclcpp::Time(target_pose.header.stamp).nanoseconds() == *captured_stamp;
         }
       }
       scene_ready = poses_ready && feedback_current() && has_known_scene(deadline) &&
-        (!scene_revision_seen_.load() || scene_ready_.load());
+        (!scene_revision_seen_.load() || scene_ready_.load()) &&
+        (!captured_stamp || (scene_revision_seen_.load() && scene_revision_.load() > revision_before_capture));
       if (scene_ready) {
         break;
       }
@@ -125,8 +207,10 @@ public:
     }
     if (!scene_ready) {
       RCLCPP_ERROR(node_->get_logger(), "input_wait_timeout_sec: Timed out waiting for known poses and MoveIt collision scene");
+      status("failed", "input_wait_timeout_sec: Timed out waiting for known poses and MoveIt collision scene");
       return false;
     }
+    status("planning", "generating candidates from the current robot and scene snapshot");
     const bool revision_bound = scene_revision_seen_.load();
     const auto candidate_revision = scene_revision_.load();
 
@@ -141,6 +225,16 @@ public:
     auto initial_scene = std::make_shared<planning_scene::PlanningScene>(model_);
     if (!initial_scene->setPlanningSceneMsg(initial_message))
       throw std::runtime_error("candidate initial scene import failed");
+    if (captured_stamp) {
+      // A revision from an unrelated object must not stand in for confirmation
+      // of this camera target. Verify geometry and task pose agree as well.
+      const auto actual = initial_scene->getFrameTransform(config_.object_id);
+      const auto expected_frame = initial_scene->getFrameTransform(target_pose.header.frame_id);
+      const Eigen::Vector3d expected = expected_frame * Eigen::Vector3d(
+        target_pose.pose.position.x, target_pose.pose.position.y, target_pose.pose.position.z);
+      if ((actual.translation()-expected).norm() > 1e-6)
+        throw std::runtime_error("captured target does not match confirmed collision geometry; retry replanning");
+    }
     auto number = [this](const std::string& name, double fallback) {
       const double value = node_->has_parameter(name) ? pick_place_mtc::TaskConfig::read<double>(*node_, name) : fallback;
       if (!std::isfinite(value) || value <= 0.) throw std::invalid_argument(name+": must be positive and finite");
@@ -160,6 +254,10 @@ public:
     std::string archive_path;
     if (node_->has_parameter("candidate_archive")) node_->get_parameter("candidate_archive", archive_path);
     if (archive_path.empty()) archive_path = "/tmp/pick-place-candidates-"+run_id+".yaml";
+    else if (attempt_ > 1) {
+      const std::filesystem::path requested(archive_path);
+      archive_path = (requested.parent_path() / (requested.stem().string()+"-"+run_id+requested.extension().string())).string();
+    }
     if (std::filesystem::exists(archive_path)) throw std::runtime_error("candidate archive must be a new path");
     YAML::Node archive;
     archive["schema"] = "pick_place_candidates/v1"; archive["run_id"] = run_id;
@@ -311,6 +409,7 @@ public:
     pick_place_mtc::write_archive(archive_path, archive);
     if (!selected) {
       RCLCPP_ERROR(node_->get_logger(), "No complete candidate passed hard constraints; archive: %s", archive_path.c_str());
+      status("failed", "No complete candidate passed hard constraints; archive: " + archive_path);
       return false;
     }
     auto& chosen_task = *tasks.at(selected_task);
@@ -386,6 +485,7 @@ public:
     std_msgs::msg::Bool ready;
     ready.data = true;
     plan_ready_pub_->publish(ready);
+    status("ready", archive["selected_id"].as<std::string>());
     RCLCPP_INFO(node_->get_logger(), "Complete MTC solution published; execution is a later stage gate");
     planning_active_.store(false);
     return true;
@@ -697,13 +797,18 @@ private:
   rclcpp::Client<moveit_msgs::srv::GetPlanningScene>::SharedPtr scene_client_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr plan_ready_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr metrics_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt64>::SharedPtr candidate_revision_pub_;
   rclcpp::Publisher<moveit_task_constructor_msgs::msg::Solution>::SharedPtr solution_pub_;
   rclcpp::Publisher<moveit_task_constructor_msgs::msg::TaskDescription>::SharedPtr description_pub_;
   rclcpp::Subscription<std_msgs::msg::UInt64>::SharedPtr scene_revision_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr scene_ready_sub_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_guard_;
-  std::atomic<bool> planning_active_{true};
+  std::atomic<bool> planning_active_{false};
+  std::mutex plan_mutex_;
+  size_t attempt_ = 0;
+  rclcpp::CallbackGroup::SharedPtr service_group_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr plan_service_;
   std::atomic<uint64_t> scene_revision_{0};
   std::atomic<bool> scene_revision_seen_{false};
   std::atomic<bool> scene_ready_{false};
@@ -711,7 +816,6 @@ private:
   std::optional<geometry_msgs::msg::PoseStamped> object_pose_;
   std::optional<geometry_msgs::msg::PoseStamped> place_pose_;
   moveit::core::RobotModelConstPtr model_;
-  mtc::Task task_;
   std::vector<std::unique_ptr<mtc::Task>> tasks_;
 };
 
@@ -729,10 +833,15 @@ int main(int argc, char** argv)
       try { executor.spin(); }
       catch (...) { spin_error = std::current_exception(); rclcpp::shutdown(); }
     });
-    try { success = planner->run(); }
+    std::string detail;
+    try { success = planner->plan(detail); }
+    catch (const std::exception& error) {
+      planner->status("failed", error.what());
+      executor.cancel(); spin_thread.join(); throw;
+    }
     catch (...) { executor.cancel(); spin_thread.join(); throw; }
-    if (!success) executor.cancel();
-    // Successful planning retains introspection until interrupted.
+    if (!success && !planner->keep_alive()) executor.cancel();
+    // Interactive launches retain the planner after failures so a new start can be retried.
     spin_thread.join();
     if (spin_error) std::rethrow_exception(spin_error);
   } catch (const std::exception& error) {

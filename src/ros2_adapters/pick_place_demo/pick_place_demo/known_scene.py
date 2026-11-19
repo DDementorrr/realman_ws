@@ -49,13 +49,17 @@ class KnownScene(Node):
         self.table_size = list(self.get_parameter("table_size").value)
         self.table_pose = list(self.get_parameter("table_pose").value)
         self.publish_known_object = self.get_parameter("publish_known_object").value
+        if self.publish_known_object:
+            raise RuntimeError("FROZEN: configured object pose publication is disabled; "
+                               "use vision_pick_place.launch.py (publish_known_object=false)")
         self.publish_table = self.get_parameter("publish_table").value
         self.environment_topic = self.get_parameter("environment_ready_topic").value
         self.environment_ready = not bool(self.environment_topic)
         self.apply_client = self.create_client(ApplyPlanningScene, "/apply_planning_scene")
         pose_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                               durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.object_pub = self.create_publisher(PoseStamped, "/object_pose", pose_qos)
+        self.object_pub = (self.create_publisher(PoseStamped, "/object_pose", pose_qos)
+                           if self.publish_known_object else None)
         self.place_pub = self.create_publisher(PoseStamped, "/place_pose", pose_qos)
         if self.environment_topic:
             self.create_subscription(Bool, self.environment_topic, self.on_environment_ready, pose_qos)

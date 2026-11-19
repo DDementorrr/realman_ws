@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only camera probe for the Stage 6 ArUco model texture."""
 
+import argparse
 import time
 
 import cv2
@@ -11,6 +12,10 @@ from sensor_msgs.msg import Image
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--marker-id', type=int, default=0,
+                        help='0: top marker; 1: side marker used by wrist vision')
+    args = parser.parse_args()
     rclpy.init()
     node = rclpy.create_node("probe_pick_place_marker")
     dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
@@ -28,8 +33,8 @@ def main():
             cv2.imwrite("/tmp/pick_place_marker_probe.png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
             saved = True
         corners, ids, _ = cv2.aruco.detectMarkers(rgb, dictionary)
-        if ids is not None and 0 in ids.flatten():
-            found.append(corners[int(np.where(ids.flatten() == 0)[0][0])][0])
+        if ids is not None and args.marker_id in ids.flatten():
+            found.append(corners[int(np.where(ids.flatten() == args.marker_id)[0][0])][0])
 
     subscription = node.create_subscription(
         Image, "/camera/camera/color/image_raw", on_image, qos_profile_sensor_data)
@@ -44,7 +49,7 @@ def main():
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and not found:
         rclpy.spin_once(node, timeout_sec=0.25)
-    print(f"{'PASS' if found else 'FAIL'} ArUco ID 0 visible; depth={depth_stats}; screenshot /tmp/pick_place_marker_probe.png"
+    print(f"{'PASS' if found else 'FAIL'} ArUco ID {args.marker_id} visible; depth={depth_stats}; screenshot /tmp/pick_place_marker_probe.png"
           + (f"; corners={found[0].tolist()}" if found else ""))
     node.destroy_subscription(subscription)
     node.destroy_subscription(depth_subscription)

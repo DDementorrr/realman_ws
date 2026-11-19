@@ -1,3 +1,5 @@
+# FROZEN 2026-10-29: configured target coordinates are archived, not enabled.
+# Current operation uses vision_scene.yaml and ArUco observations.
 known_pick_place_scene:
   ros__parameters:
     frame_id: world
