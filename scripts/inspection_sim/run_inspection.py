@@ -341,18 +341,31 @@ class Inspection:
         tick=time.perf_counter();res=self.call(self.clients['plan'],r,seconds+5).motion_plan_response
         self.stats['planning_ms']+=(time.perf_counter()-tick)*1000;self.stats['planning_calls']+=1
         return res.trajectory if res.error_code.val==1 and res.trajectory.joint_trajectory.points else None
-    def ik(self,T,seeds):
+    def ik(self,T,seeds,on_request=None):
         sols=[]
-        for seed in seeds:
+        for seed_rank,seed in enumerate(seeds):
             r=GetPositionIK.Request();ik=r.ik_request;ik.group_name='rm_group';ik.ik_link_name='Link6'
             ik.pose_stamped=PoseStamped();ik.pose_stamped.header.frame_id='base_link';ik.pose_stamped.pose=pose(T)
             ik.robot_state=robot_state(seed);ik.avoid_collisions=True;ik.timeout.nanosec=30_000_000
             tick=time.perf_counter();res=self.call(self.clients['ik'],r,2.)
-            self.stats['ik_calls']+=1;self.stats['ik_ms']+=(time.perf_counter()-tick)*1000
-            if res.error_code.val!=1: continue
-            js=res.solution.joint_state;q=np.array([js.position[js.name.index(n)] for n in NAMES])
-            pe,ae=errors(self.fk(q),T)
-            if pe<=POS_TOL and ae<=ANG_TOL and self.valid(q) and all(np.max(np.abs(q-o))>.05 for o in sols): sols.append(q)
+            duration_ms=(time.perf_counter()-tick)*1000
+            self.stats['ik_calls']+=1;self.stats['ik_ms']+=duration_ms
+            q=None;accepted=False;reason='moveit_ik_failed'
+            if res.error_code.val==1:
+                js=res.solution.joint_state;q=np.array([js.position[js.name.index(n)] for n in NAMES])
+                pe,ae=errors(self.fk(q),T)
+                if pe>POS_TOL or ae>ANG_TOL:
+                    reason='fk_error'
+                elif not self.valid(q):
+                    reason='collision_or_state_invalid'
+                elif any(np.max(np.abs(q-o))<=.05 for o in sols):
+                    reason='duplicate_solution'
+                else:
+                    sols.append(q);accepted=True;reason='accepted'
+            if on_request is not None:
+                on_request(dict(seed_rank=seed_rank,seed=seed,ik_success=res.error_code.val==1,
+                                accepted=accepted,reason=reason,duration_ms=duration_ms,
+                                solution=q))
         return sols
     def seeds(self,T,current):
         fallback=[current,np.zeros(6)]

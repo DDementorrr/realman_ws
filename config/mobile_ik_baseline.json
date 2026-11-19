@@ -1,0 +1,14 @@
+{
+  "name": "baseline",
+  "request_jsonl": true,
+  "seed_pool": {
+    "enabled": false
+  },
+  "roll_prefilter": {
+    "enabled": false
+  },
+  "roll_select_mode": "full",
+  "cross_roll_selection": {
+    "enabled": false
+  }
+}

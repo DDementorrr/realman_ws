@@ -67,6 +67,8 @@ class MobileInspection(Inspection):
         self.reasons = Counter()
         super().__init__(args)
         self.mode = 'map_mobile'
+        self.optimization = json.loads(args.optimization_config.read_text())
+        self.ik_records = []
         self.stats['ik_calls_by_stage'] = {}
         self.stats['ik_ms_by_stage'] = {}
         self.stats['planned_views'] = {}
@@ -432,14 +434,22 @@ class MobileInspection(Inspection):
                 btw = np.linalg.inv(base_tf(site, site_height))
                 target = btw @ view['camera'] @ self.camera_flange
                 self.stats['candidate_count'] += 1
+                candidate_id = f'{stage}:{mid}:{self.stats["candidate_count"]}'
                 camera_goal = btw @ view['camera']
                 if np.linalg.norm(camera_goal[:3, 3] - self.model.bound_center) > (
                         self.model.bound_radius + np.linalg.norm(self.flange_camera[:3, 3]) + .001):
                     self.reject(stage, 'outside_camera_position_sphere', **details)
+                    self.record_ik(dict(view_candidate_id=candidate_id, camera_roll_deg=float(view['roll_deg']),
+                        tcp_target_pose=target, prefilter_result='rejected:outside_camera_position_sphere',
+                        prescore=None, rm4d_hit=None, rm4d_seed_count=0, seed_source=None,
+                        seed_rank=None, timeout_s=.03, ik_success=False, ik_duration_ms=0.,
+                        collision_valid=None, cost={}, path_valid=None, selected=False))
                     continue
                 dq_limit = (2.0, 2.6, 3.0)[degradation_stage]
                 margin_limit = (.10, .05, .02)[degradation_stage]
                 seeds = self.seeds(target, current)
+                map_hit = bool(self.map.hit(target))
+                seed_list = [current, *seeds[:-2], seeds[-1]]
                 tick = time.perf_counter()
                 self.stats['ik_calls'] += 1
                 stage_key = str(degradation_stage)
@@ -447,7 +457,30 @@ class MobileInspection(Inspection):
                 solutions = []
                 roll_deg = float(view['roll_deg'])
                 flange_goal = camera_goal @ self.camera_flange
-                for joints in self.ik(flange_goal, [current, *seeds[:-2], seeds[-1]]):
+                def record_request(request):
+                    if request['seed_rank'] == 0:
+                        source = 'current'
+                    elif request['seed_rank'] == len(seed_list)-1:
+                        source = 'zero'
+                    else:
+                        source = 'rm4d'
+                    entry = dict(view_candidate_id=candidate_id,
+                        camera_roll_deg=roll_deg, tcp_target_pose=flange_goal,
+                        prefilter_result='passed', prescore=None, rm4d_hit=map_hit,
+                        rm4d_seed_count=len(seeds), seed_source=source,
+                        seed_rank=request['seed_rank'], timeout_s=.03,
+                        ik_success=request['ik_success'], ik_duration_ms=request['duration_ms'],
+                        collision_valid=(request['reason'] != 'collision_or_state_invalid'
+                                         if request['solution'] is not None else None),
+                        cost={}, path_valid=None, selected=False,
+                        ik_accepted=request['accepted'], ik_reason=request['reason'],
+                        seed=request['seed'], solution=request['solution'])
+                    self.ik_records.append(entry)
+                    if self.optimization.get('request_jsonl', True):
+                        with (self.out/'ik_requests.jsonl').open('a') as stream:
+                            stream.write(json.dumps(entry, default=plain)+'\n')
+                for joints in self.ik(flange_goal, seed_list,
+                                      on_request=record_request if self.optimization.get('request_jsonl', True) else None):
                     actual_flange = self.fk(joints)
                     actual_camera = actual_flange @ self.flange_camera
                     solutions.append((joints, actual_camera, actual_flange, roll_deg))
@@ -820,7 +853,34 @@ class MobileInspection(Inspection):
             self.write('arm_feedback.json', self.arm_samples)
             self.report['rejection_counts'] = self.reasons
             self.report['search_statistics'] = self.stats
+            self.report['ik_request_summary'] = self.ik_request_summary()
             self.write('summary.json', self.report)
+
+    def record_ik(self, entry):
+        self.ik_records.append(entry)
+        if self.optimization.get('request_jsonl', True):
+            with (self.out/'ik_requests.jsonl').open('a') as stream:
+                stream.write(json.dumps(entry, default=plain)+'\n')
+
+    def ik_request_summary(self):
+        by_roll = {}
+        by_seed = {}
+        for record in self.ik_records:
+            roll = str(record.get('camera_roll_deg'))
+            group = by_roll.setdefault(roll, dict(requests=0, successes=0, total_ms=0.))
+            if record.get('seed_rank') is None:
+                continue
+            group['requests'] += 1
+            group['successes'] += int(record.get('ik_success', False))
+            group['total_ms'] += float(record.get('ik_duration_ms', 0.))
+            seed_key = f"{record.get('seed_source')}:{record.get('seed_rank')}"
+            seed_group = by_seed.setdefault(seed_key, dict(requests=0, successes=0, total_ms=0.))
+            seed_group['requests'] += 1
+            seed_group['successes'] += int(record.get('ik_success', False))
+            seed_group['total_ms'] += float(record.get('ik_duration_ms', 0.))
+        return dict(candidate_records=len(self.ik_records), by_camera_roll=by_roll,
+                    by_seed_source_and_rank=by_seed,
+                    requests=self.stats.get('ik_calls', 0), total_ik_ms=self.stats.get('ik_ms', 0.))
 
 
 def main():
@@ -828,6 +888,8 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--collision-map', required=True, type=Path)
     parser.add_argument('--map-data', required=True, type=Path)
+    parser.add_argument('--optimization-config', type=Path,
+                        default=ROOT/'config/mobile_ik_baseline.json')
     parser.add_argument('--count', type=int, choices=(4, 5), required=True)
     parser.add_argument('--station-budget', type=int, default=18)
     parser.add_argument('--max-views', type=int, default=150,
