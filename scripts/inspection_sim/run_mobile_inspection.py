@@ -447,8 +447,9 @@ class MobileInspection(Inspection):
                     continue
                 dq_limit = (2.0, 2.6, 3.0)[degradation_stage]
                 margin_limit = (.10, .05, .02)[degradation_stage]
+                hits_before_query = self.stats['map_hits']
                 seeds = self.seeds(target, current)
-                map_hit = bool(self.map.hit(target))
+                map_hit = self.stats['map_hits'] > hits_before_query
                 seed_list = [current, *seeds[:-2], seeds[-1]]
                 tick = time.perf_counter()
                 self.stats['ik_calls'] += 1
@@ -470,8 +471,9 @@ class MobileInspection(Inspection):
                         rm4d_seed_count=len(seeds), seed_source=source,
                         seed_rank=request['seed_rank'], timeout_s=.03,
                         ik_success=request['ik_success'], ik_duration_ms=request['duration_ms'],
-                        collision_valid=(request['reason'] != 'collision_or_state_invalid'
-                                         if request['solution'] is not None else None),
+                        collision_valid=(False if request['reason'] == 'collision_or_state_invalid'
+                                         else True if request['reason'] in ('accepted', 'duplicate_solution')
+                                         else None),
                         cost={}, path_valid=None, selected=False,
                         ik_accepted=request['accepted'], ik_reason=request['reason'],
                         seed=request['seed'], solution=request['solution'])
@@ -878,9 +880,12 @@ class MobileInspection(Inspection):
             seed_group['requests'] += 1
             seed_group['successes'] += int(record.get('ik_success', False))
             seed_group['total_ms'] += float(record.get('ik_duration_ms', 0.))
+        request_count = sum(record.get('seed_rank') is not None for record in self.ik_records)
+        total_ik_ms = sum(float(record.get('ik_duration_ms', 0.)) for record in self.ik_records
+                          if record.get('seed_rank') is not None)
         return dict(candidate_records=len(self.ik_records), by_camera_roll=by_roll,
                     by_seed_source_and_rank=by_seed,
-                    requests=self.stats.get('ik_calls', 0), total_ik_ms=self.stats.get('ik_ms', 0.))
+                    requests=request_count, total_ik_ms=total_ik_ms)
 
 
 def main():
