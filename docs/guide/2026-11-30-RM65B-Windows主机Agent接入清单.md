@@ -1,6 +1,6 @@
 # Windows 主机 agent：RM65B / D455 接入清单
 
-> 工作空间已于2026-11-12合并；当前目录与命令见[统一工作空间指南](统一工作空间与实机仿真隔离.md)。以下现场状态按原记录日期理解。
+> 工作空间已于2026-11-12合并；当前目录与命令见[统一工作空间指南](2026-11-30-统一工作空间与实机仿真隔离.md)。以下现场状态按原记录日期理解。
 
 日期：2026-11-05。本文是**待在 Windows 主机执行**的操作单；编写本文没有修改 Windows 地址、防火墙、WSL 模式或连接设备。旧报告中的网卡状态和 IP 是历史快照，必须重新检查。
 
@@ -23,8 +23,8 @@ Windows 访问文件可使用 `\\wsl.localhost\<实际分发名>\home\ww\realman
 请在 Windows 主机配置 RM65B 与 D455 的 WSL 接入，只做到主机网络/USB及软件环境验收，不启动机械臂驱动或任务。
 
 先读取 WSL 中：
-/home/ww/realman_ws/docs/guide/RM65B-Windows主机Agent接入清单.md
-/home/ww/realman_ws/docs/guide/RM65B-WSL直连与地图先验测试清单.md
+/home/ww/realman_ws/docs/guide/2026-11-30-RM65B-Windows主机Agent接入清单.md
+/home/ww/realman_ws/docs/guide/2026-11-30-RM65B-WSL直连与地图先验测试清单.md
 /home/ww/realman_ws/README.md
 
 1. 先做只读盘点：Windows/WSL版本、实际分发名、设备网口、IPv4/路由、VPN/TUN、8089占用、Windows/Hyper-V防火墙和usbipd。保存状态与待修改差异。
@@ -207,4 +207,4 @@ agent 应针对**本次实际变更**生成回滚单：
 
 参考：[Microsoft WSL 网络](https://learn.microsoft.com/en-us/windows/wsl/networking)、[WSL 配置](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)、[USB 接入](https://learn.microsoft.com/en-us/windows/wsl/connect-usb)、[usbipd-win](https://github.com/dorssel/usbipd-win)。本机命令参数以 `Get-Command … -Syntax` / `--help` 为准。
 
-配套：[WSL 接入与分级测试清单](RM65B-WSL直连与地图先验测试清单.md)、[独立硬件环境](RM65B硬件操作.md)。
+配套：[WSL 接入与分级测试清单](2026-11-30-RM65B-WSL直连与地图先验测试清单.md)、[独立硬件环境](2026-11-30-RM65B硬件操作.md)。

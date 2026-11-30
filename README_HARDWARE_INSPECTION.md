@@ -1,4 +1,4 @@
-> 当前操作以 [自动巡检与可选测试预览](docs/guide/RM65B实机自动巡检预览与执行.md) 为准：默认不做前置预览，仅 `--preview` 手动测试时生成概览。下文保留旧版本开发记录，参数和流程不再作为当前操作入口。
+> 本文件其余内容是旧流程记录，不作为当前启动说明。当前操作以 [自动巡检与可选测试预览](docs/guide/2026-11-30-RM65B实机自动巡检预览与执行.md) 为准：默认不做前置预览，仅 `--preview` 手动测试时生成概览。下文保留旧版本开发记录，参数和流程不再作为当前操作入口。
 
 # RM65B实机自动巡检快速指南
 
@@ -56,7 +56,7 @@ bash scripts/run_hardware_inspection.sh
 
 - 开发完成报告：`docs/build-reports/2026-11-13-实机自动巡检开发完成.md`
 - 硬件验收：`docs/build-reports/2026-11-13-实机硬件连接验收.md`
-- 使用指南：`docs/guide/RM65B实机逐码拍摄与MoveIt手动执行.md`
+- 使用指南：`docs/guide/2026-11-30-RM65B实机逐码拍摄与MoveIt手动执行.md`
 
 ## 当前限制
 
@@ -65,3 +65,7 @@ bash scripts/run_hardware_inspection.sh
 - 规划器默认值来自 `config/inspection_planning.json`；改变模型、障碍或任务分布后应重新比较。
 
 离线规划器比较见 `records/planner-comparison-20261114/`。
+
+## Docker 迁移
+
+本工作区使用根目录的镜像和 [Docker 构建与运行入口](README.md#跨机器-docker-环境)。将目标机自己的反馈和相机 YAML 作为参数传给 `scripts/docker_run_hardware.sh`；容器内路径分别为 `/run/realman/site-feedback.yaml`、`/run/realman/camera.yaml`。容器没有预配 RViz 显示，使用 `use_rviz:=false` 做无界面检查。脚本只载入实机环境，不自动连接设备或执行运动。

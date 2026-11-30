@@ -58,9 +58,12 @@ cleanup() {
   fi
   if [[ -n "$launch_pid" ]]; then
     mapfile -t tree_pids < <(descendants "$launch_pid")
-    kill -TERM "${tree_pids[@]}" 2>/dev/null || true
-    kill -TERM -- "-$launch_pid" 2>/dev/null || true
-    wait_for_exit "${tree_pids[@]}" || kill -KILL "${tree_pids[@]}" 2>/dev/null || true
+    kill -INT -- "-$launch_pid" 2>/dev/null || kill -INT "${tree_pids[@]}" 2>/dev/null || true
+    if ! wait_for_exit "${tree_pids[@]}"; then
+      kill -TERM "${tree_pids[@]}" 2>/dev/null || true
+      kill -TERM -- "-$launch_pid" 2>/dev/null || true
+      wait_for_exit "${tree_pids[@]}" || kill -KILL "${tree_pids[@]}" 2>/dev/null || true
+    fi
     wait "$launch_pid" 2>/dev/null || true
     launch_pid=''
   fi
@@ -72,8 +75,11 @@ cleanup() {
       [[ "$command" == *"$scene_file"* ]] && printf '%s\n' "$pid"
     done)
     if ((${#scoped_pids[@]})); then
-      kill -TERM "${scoped_pids[@]}" 2>/dev/null || true
-      wait_for_exit "${scoped_pids[@]}" || kill -KILL "${scoped_pids[@]}" 2>/dev/null || true
+      kill -INT "${scoped_pids[@]}" 2>/dev/null || true
+      if ! wait_for_exit "${scoped_pids[@]}"; then
+        kill -TERM "${scoped_pids[@]}" 2>/dev/null || true
+        wait_for_exit "${scoped_pids[@]}" || kill -KILL "${scoped_pids[@]}" 2>/dev/null || true
+      fi
     fi
     scene_file=''
   fi

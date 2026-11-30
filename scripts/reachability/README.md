@@ -4,7 +4,7 @@
 
 建图与离线查询不需要 ROS 节点、实机驱动或设备连接；后文 MoveIt 仿真实验需要 ROS。模型核对及 RM4D 检查表见[初始报告](../../docs/build-reports/2026-11-04-RM65B离线可达性地图与RM4D适用性验证.md)。
 
-2026-11-05 已新增[历史巡检点位的 MoveIt/地图规划执行对照](../../docs/build-reports/2026-11-05-RM65B巡检点位地图先验与MoveIt对照.md)及[WSL 直连操作清单](../../docs/guide/RM65B-WSL直连与地图先验测试清单.md)。同一 KDL 后端上当前关节初值已很有效，故推荐先尝试当前初值，再按需使用地图；新增常驻只读服务 `scripts/reachability_prior_service.py` 提供 `/reachability/compute_ik`，不调用运动接口。历史点位对照不证明实机整轮提速，尚未切换部署工程。
+2026-11-05 已新增[历史巡检点位的 MoveIt/地图规划执行对照](../../docs/build-reports/2026-11-05-RM65B巡检点位地图先验与MoveIt对照.md)及[WSL 直连操作清单](../../docs/guide/2026-11-30-RM65B-WSL直连与地图先验测试清单.md)。同一 KDL 后端上当前关节初值已很有效，故推荐先尝试当前初值，再按需使用地图；新增常驻只读服务 `scripts/reachability_prior_service.py` 提供 `/reachability/compute_ik`，不调用运动接口。历史点位对照不证明实机整轮提速，尚未切换部署工程。
 
 ## 模型与边界
 

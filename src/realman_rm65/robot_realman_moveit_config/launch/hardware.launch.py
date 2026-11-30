@@ -26,6 +26,12 @@ def setup(context):
     config = Path(get_package_share_directory('robot_realman_moveit_config'))
     model = Path(get_package_share_directory('rm_description'))
     params_file = LaunchConfiguration('driver_params').perform(context)
+    camera_params = LaunchConfiguration('camera_params').perform(context)
+    workspace = Path(__file__).resolve().parents[4]
+    if start_camera and not camera_params:
+        camera_params = str(workspace/'config/d455_deployed.yaml')
+    if start_camera and not Path(camera_params).is_file():
+        raise RuntimeError('start_camera requires camera_params pointing to a site RealSense YAML')
     if start_driver and (not params_file or not Path(params_file).is_file()):
         raise RuntimeError('start_driver requires an explicit site driver_params file')
     if start_driver:
@@ -58,8 +64,10 @@ def setup(context):
     moveit.joint_limits['robot_description_planning']['default_velocity_scaling_factor'] = 0.05
     moveit.joint_limits['robot_description_planning']['default_acceleration_scaling_factor'] = 0.05
     moveit.planning_pipelines['ompl'] = yaml.safe_load((config/'config/rm65b_ctag2f120_ompl_planning.yaml').read_text())
+    moveit_plugin = os.environ.get('REALMAN_MOVEIT_PLUGIN_PRELOAD')
+    moveit_env = {'LD_PRELOAD': moveit_plugin} if moveit_plugin else None
     nodes = [
-        Node(package='moveit_ros_move_group', executable='move_group',
+        Node(package='moveit_ros_move_group', executable='move_group', additional_env=moveit_env,
              parameters=[moveit.to_dict(), {'use_sim_time': False,
                          'allow_trajectory_execution': execute,
                          'moveit_manage_controllers': False}], output='screen'),
@@ -69,9 +77,8 @@ def setup(context):
                           parameters=[moveit.robot_description, {'use_sim_time': False}], output='screen'))
     if start_camera:
         nodes.append(Node(package='realsense2_camera', executable='realsense2_camera_node',
-                          namespace='/', parameters=[str(Path(__file__).resolve().parents[4]/'config/d455_deployed.yaml')],
-                          output='screen'))
-        ws = Path(__file__).resolve().parents[4]
+                          namespace='/', parameters=[camera_params], output='screen'))
+        ws = workspace
         colorizer = ws/'tools/colorize_depth.py'
         nodes.extend([
             ExecuteProcess(cmd=['/usr/bin/python3', str(colorizer), '--input',
@@ -126,6 +133,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('start_driver', default_value='false'),
         DeclareLaunchArgument('driver_params', default_value=''),
+        DeclareLaunchArgument('camera_params', default_value=''),
         DeclareLaunchArgument('allow_execution', default_value='false'),
         DeclareLaunchArgument('start_rsp', default_value='true'),
         DeclareLaunchArgument('use_rviz', default_value='true'),

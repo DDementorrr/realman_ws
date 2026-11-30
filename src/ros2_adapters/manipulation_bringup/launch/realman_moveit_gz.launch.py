@@ -181,9 +181,12 @@ def launch_setup(context):
         ],
         output="screen",
     )
+    moveit_plugin = os.environ.get('REALMAN_MOVEIT_PLUGIN_PRELOAD')
+    moveit_env = {'LD_PRELOAD': moveit_plugin} if moveit_plugin else None
     move_group = Node(
         package="moveit_ros_move_group",
         executable="move_group",
+        additional_env=moveit_env,
         parameters=[
             moveit_config.to_dict(),
             {"use_sim_time": True},
