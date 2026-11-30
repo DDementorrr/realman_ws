@@ -1,0 +1,21 @@
+{
+  "date": "2026-11-05 Asia/Shanghai",
+  "inspection_commit": "23af4005736be20574f3e7247e6365758d32ead9",
+  "map_fingerprint": "08286e1671d5cd22247b99d663c670925246b6893c2610053c960bd7f572b9c4",
+  "source_sha256": {
+    "scripts/benchmark_inspection_map_moveit.py": "27f310fb6d48f41d626b0c33210c26e6279f3899adeb802795d203c3d58d6091",
+    "scripts/reachability_prior_service.py": "b4ba6303916d756eccf66f2bd2c544df6ff41f8e725cd33d3829951a3f42a6df",
+    "scripts/verify_reachability_prior_service.py": "e2b64c0377694c897796359dba80283268edb66aa8e210000f78ca90d8f8793c",
+    "scripts/check_rm65_connection.py": "e4d8f2ab3cfcba50d323ecdc51fb4020a3aad0d9e19351c0c887cb015867c240",
+    "scripts/reachability/config/offline.json": "0788f5f27f570045b0d9e5ef965ad2188ee6364f4984bd7b3b29418b087eb6e0",
+    "reaman-inspection/ros2_ws/src/inspection_pkg/config/waypoints.yaml": "6f614f54db7339d2a29301178d3654e454bd5d944373dba1eb745700fc35585f",
+    "src/realman_rm65/robot_realman_moveit_config/config/rm65b_kinematics.yaml": "86b74ff1e8e22552d111fdba5e248a4e56ffc2a40bd00147979e0e3d5ba655f6",
+    "src/realman_rm65/robot_realman_moveit_config/config/ompl_planning.yaml": "9649290c8e2e42628ffaaf37bb33444600043e736b9a5208484f92ca5fedfdf3"
+  },
+  "notes": [
+    "Same six ordered historical waypoint pairs; three planning repeats; two execution cases per method.",
+    "Native component orientation box inscribed in shared 0.5 degree SO3 acceptance ball.",
+    "Native internal IK calls unknown; external service calls instrumented only.",
+    "Old inspection-ab-20261105 is exploratory and superseded; use -final results."
+  ]
+}

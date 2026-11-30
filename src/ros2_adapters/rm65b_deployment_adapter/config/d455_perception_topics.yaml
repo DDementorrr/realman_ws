@@ -1,0 +1,7 @@
+/**:
+  ros__parameters:
+    camera_frame: camera_color_optical_frame
+    rgb_image_topic: /camera/color/image_raw
+    camera_info_topic: /camera/color/camera_info
+    depth_image_topic: /camera/aligned_depth_to_color/image_raw
+    depth_info_topic: /camera/aligned_depth_to_color/camera_info

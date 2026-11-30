@@ -4,6 +4,9 @@ workspace_root="${REALMAN_WS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && p
 source /opt/ros/humble/setup.bash 2>/dev/null || { echo "FAIL ROS 2 Humble setup missing"; exit 1; }
 source "$workspace_root/install/setup.bash" 2>/dev/null || { echo "FAIL workspace setup missing"; exit 1; }
 
+# CTAG deployment profile retains the deployed controller name.
+arm_controller="${REALMAN_ARM_CONTROLLER:-rm_group_controller}"
+
 failed=0
 pass_or_fail() {
   local label="$1"
@@ -26,13 +29,13 @@ for _ in {1..10}; do
   (( active_count >= 2 )) && break
   sleep 1
 done
-pass_or_fail "RM65B arm controller listed" "rm65b_arm_controller" "$controllers"
+pass_or_fail "RM65B arm controller listed" "$arm_controller" "$controllers"
 pass_or_fail "joint-state broadcaster listed" "joint_state_broadcaster" "$controllers"
 if (( active_count >= 2 )); then echo "PASS controllers active"; else echo "FAIL controllers not active"; failed=1; fi
 
 actions=$(timeout 10 ros2 action list 2>&1 || true)
 pass_or_fail "MoveIt move action" "/move_action" "$actions"
-pass_or_fail "trajectory action" "/rm65b_arm_controller/follow_joint_trajectory" "$actions"
+pass_or_fail "trajectory action" "/$arm_controller/follow_joint_trajectory" "$actions"
 
 joints=$(timeout 10 ros2 topic echo /joint_states --once --field name 2>&1 || true)
 for joint in joint1 joint2 joint3 joint4 joint5 joint6; do

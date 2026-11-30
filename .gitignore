@@ -1,17 +1,35 @@
+# Generated ROS, SDK and Python files.
 build/
 install/
 log/
-.third_party/
-upstream/realman_ros2/
-upstream/changingtek/
-upstream/changingtek_ros1/
+/.ros/
+/.local_ros_*/
+/build-sdk/
+/install-panel/
 __pycache__/
 *.py[cod]
 *.egg-info/
-.ros/
-.local_ros_*/
-*.deb
 
-# Offline-generated inspection datasets and acceptance records.
-/data/reachability/
+# Local dependencies and experiment outputs.
+/.third_party/
+/.venv-reachability/
+/sdk/
+/vendor/librealsense/
+/vendor/ros-deps/
+/vendor/gui-test/
+/vendor/sdk-deps/
+/downloads/
+*.deb
 /records/
+/data/
+/tools/probe_d435_sdk
+/tools/probe_realsense_sdk
+/tools/probe_rm65_dh
+/tools/probe_rm65_readonly
+/tools/probe_rm65_udp_callback
+
+# Local reference checkout and Git material.
+/upstream/
+/reaman-inspection/
+/gitee_key
+/docs/gitee.txt

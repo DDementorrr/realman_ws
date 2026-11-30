@@ -179,7 +179,8 @@ class Inspection:
         return self.call(self.clients['valid'],r).valid
     def reset_stats(self):
         self.stats=dict(candidate_count=0,map_queries=0,map_hits=0,map_seeds=0,ik_calls=0,
-            planning_calls=0,collision_checks=0,analytic_exclusions=0,map_ms=0.,ik_ms=0.,planning_ms=0.,execution_ms=0.)
+            map_requests=0,map_seed_cache_hits=0,planning_calls=0,collision_checks=0,
+            analytic_exclusions=0,map_ms=0.,ik_ms=0.,planning_ms=0.,execution_ms=0.)
 
     def load_map(self):
         from model import RM65Model, digest
@@ -396,13 +397,29 @@ class Inspection:
     def seeds(self,T,current,count=4):
         fallback=[current,np.zeros(6)]
         if not self.mode.startswith('map_'): return fallback
-        tick=time.perf_counter();self.stats['map_queries']+=1;self.stats['map_hits']+=int(self.map.hit(T))
-        picked=[]
-        for q in self.map.seeds(T,max(16,count*4)):
-            pe,ae=errors(self.map.model.fk(q),T)
-            if pe<=.10 and ae<=np.deg2rad(45) and all(np.max(np.abs(q-v))>.15 for v in picked): picked.append(q)
-            if len(picked)==count: break
-        self.stats['map_seeds']+=len(picked);self.stats['map_ms']+=(time.perf_counter()-tick)*1000
+        self.stats['map_requests']+=1
+        cache = getattr(self, 'map_seed_cache', None)
+        cache_key = (tuple(np.round(np.asarray(T).reshape(-1), 9)), int(count))
+        cached = cache.get(cache_key) if cache is not None else None
+        if cached is not None:
+            picked, map_hit = cached
+            picked = [q.copy() for q in picked]
+            self.stats['map_seed_cache_hits']+=1
+            self.stats['map_hits']+=int(map_hit)
+        else:
+            tick=time.perf_counter()
+            self.stats['map_queries']+=1
+            map_hit=bool(self.map.hit(T))
+            self.stats['map_hits']+=int(map_hit)
+            picked=[]
+            for q in self.map.seeds(T,max(16,count*4)):
+                pe,ae=errors(self.map.model.fk(q),T)
+                if pe<=.10 and ae<=np.deg2rad(45) and all(np.max(np.abs(q-v))>.15 for v in picked): picked.append(q)
+                if len(picked)==count: break
+            self.stats['map_seeds']+=len(picked)
+            self.stats['map_ms']+=(time.perf_counter()-tick)*1000
+            if cache is not None:
+                cache[cache_key]=(tuple(q.copy() for q in picked), map_hit)
         # 地图空格为未知，始终保留当前姿态和零位初值兜底。
         return [*picked,*fallback]
     def audit(self,qs):

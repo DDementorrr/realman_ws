@@ -1,0 +1,68 @@
+{
+  "scope": "independent collision-free FK targets and independently randomized collision-free starts; full 6D; no motion execution by default",
+  "budget_seconds": 2.0,
+  "max_external_ik_calls": 6,
+  "ik_timeout_s": 0.05,
+  "position_tolerance_m": 0.001,
+  "orientation_tolerance_rad": 0.008726646259971648,
+  "collision_audit": "all 15 nonadjacent triangle mesh pairs, interpolation max joint increment 0.02 rad; discrete check, not CCD",
+  "map_load_seconds": 4.184823630999745,
+  "ros_domain_id": "86",
+  "scaling": 0.3,
+  "native_internal_ik_count": "not instrumented; unknown",
+  "summaries": {
+    "planning": {
+      "native_pose": {
+        "trials": 270,
+        "endpoint_pass": 269,
+        "path_pass": 269,
+        "execution_pass": 0,
+        "solve_p50_ms": 74.50417850122903,
+        "solve_p95_ms": 332.23704054908,
+        "total_p50_ms": 74.50417850122903,
+        "total_p95_ms": 332.23704054908,
+        "mean_ik_calls": null,
+        "mean_candidates": 0.0
+      },
+      "current_seed_kdl": {
+        "trials": 270,
+        "endpoint_pass": 270,
+        "path_pass": 270,
+        "execution_pass": 0,
+        "solve_p50_ms": 60.64286699984223,
+        "solve_p95_ms": 106.23472250063058,
+        "total_p50_ms": 60.64286699984223,
+        "total_p95_ms": 106.23472250063058,
+        "mean_ik_calls": 1.137037037037037,
+        "mean_candidates": 0.0
+      },
+      "ordinary_prior_kdl": {
+        "trials": 270,
+        "endpoint_pass": 270,
+        "path_pass": 269,
+        "execution_pass": 0,
+        "solve_p50_ms": 60.59478249881067,
+        "solve_p95_ms": 106.37177925018476,
+        "total_p50_ms": 60.59478249881067,
+        "total_p95_ms": 106.37177925018476,
+        "mean_ik_calls": 1.0925925925925926,
+        "mean_candidates": 3.066666666666667
+      },
+      "rm4d_prior_kdl": {
+        "trials": 270,
+        "endpoint_pass": 270,
+        "path_pass": 270,
+        "execution_pass": 0,
+        "solve_p50_ms": 60.172060499098734,
+        "solve_p95_ms": 99.20523040000259,
+        "total_p50_ms": 60.172060499098734,
+        "total_p95_ms": 99.20523040000259,
+        "mean_ik_calls": 1.0777777777777777,
+        "mean_candidates": 3.9555555555555557
+      }
+    },
+    "simulation_execution": {}
+  },
+  "random_targets": 90,
+  "obstacle": true
+}

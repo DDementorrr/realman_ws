@@ -1,0 +1,189 @@
+{
+  "fingerprint": "08286e1671d5cd22247b99d663c670925246b6893c2610053c960bd7f572b9c4",
+  "samples": 1000000,
+  "valid_samples": 971969,
+  "colliding_samples": 28031,
+  "outside_limits": 0,
+  "random_stream_exact": true,
+  "quaternion_max_norm_error": 3.3306690738754696e-16,
+  "collision_pair_counts": {
+    "base_link:Link2": 0,
+    "base_link:Link3": 0,
+    "base_link:Link4": 17978,
+    "base_link:Link5": 21897,
+    "base_link:Link6": 7543,
+    "Link1:Link3": 0,
+    "Link1:Link4": 0,
+    "Link1:Link5": 982,
+    "Link1:Link6": 1731,
+    "Link2:Link4": 0,
+    "Link2:Link5": 160,
+    "Link2:Link6": 1740,
+    "Link3:Link5": 0,
+    "Link3:Link6": 0,
+    "Link4:Link6": 0
+  },
+  "joint_observed_min": [
+    -3.0999789852721378,
+    -2.2679896167318754,
+    -2.354998225263435,
+    -3.099993687886119,
+    -2.2329845917080284,
+    -6.27998676017945
+  ],
+  "joint_observed_max": [
+    3.09999694928073,
+    2.2679951854697435,
+    2.3549949097421323,
+    3.099979501881991,
+    2.232999030511795,
+    6.279994157758387
+  ],
+  "step": 100000,
+  "coverage": [
+    {
+      "samples": 100000,
+      "valid_samples": 97229,
+      "ordinary_cells": 96527,
+      "rm4d_cells": 52660
+    },
+    {
+      "samples": 200000,
+      "valid_samples": 194407,
+      "ordinary_cells": 191745,
+      "rm4d_cells": 74562,
+      "ordinary_new_cells": 95218,
+      "rm4d_new_cells": 21902
+    },
+    {
+      "samples": 300000,
+      "valid_samples": 291553,
+      "ordinary_cells": 285593,
+      "rm4d_cells": 86680,
+      "ordinary_new_cells": 93848,
+      "rm4d_new_cells": 12118
+    },
+    {
+      "samples": 400000,
+      "valid_samples": 388759,
+      "ordinary_cells": 378168,
+      "rm4d_cells": 93961,
+      "ordinary_new_cells": 92575,
+      "rm4d_new_cells": 7281
+    },
+    {
+      "samples": 500000,
+      "valid_samples": 485920,
+      "ordinary_cells": 469916,
+      "rm4d_cells": 98877,
+      "ordinary_new_cells": 91748,
+      "rm4d_new_cells": 4916
+    },
+    {
+      "samples": 600000,
+      "valid_samples": 583180,
+      "ordinary_cells": 560625,
+      "rm4d_cells": 102473,
+      "ordinary_new_cells": 90709,
+      "rm4d_new_cells": 3596
+    },
+    {
+      "samples": 700000,
+      "valid_samples": 680315,
+      "ordinary_cells": 650276,
+      "rm4d_cells": 105063,
+      "ordinary_new_cells": 89651,
+      "rm4d_new_cells": 2590
+    },
+    {
+      "samples": 800000,
+      "valid_samples": 777539,
+      "ordinary_cells": 739004,
+      "rm4d_cells": 107077,
+      "ordinary_new_cells": 88728,
+      "rm4d_new_cells": 2014
+    },
+    {
+      "samples": 900000,
+      "valid_samples": 874745,
+      "ordinary_cells": 826545,
+      "rm4d_cells": 108644,
+      "ordinary_new_cells": 87541,
+      "rm4d_new_cells": 1567
+    },
+    {
+      "samples": 1000000,
+      "valid_samples": 971969,
+      "ordinary_cells": 913312,
+      "rm4d_cells": 110038,
+      "ordinary_new_cells": 86767,
+      "rm4d_new_cells": 1394
+    }
+  ],
+  "indexes": {
+    "ordinary": {
+      "cells": 913312,
+      "count_sum": 971969,
+      "representatives": 970911,
+      "mean_samples_per_cell": 1.0642244928348692,
+      "singleton_cells": 863306,
+      "keys_counts_representatives_passed": true
+    },
+    "rm4d": {
+      "cells": 110038,
+      "count_sum": 971969,
+      "representatives": 372674,
+      "mean_samples_per_cell": 8.833030407677349,
+      "singleton_cells": 12007,
+      "keys_counts_representatives_passed": true
+    }
+  },
+  "heldout_seed": 742065,
+  "heldout_count": 6000,
+  "heldout_recall": {
+    "ordinary": {
+      "hits": 954,
+      "total": 6000,
+      "recall": 0.159,
+      "by_source": {
+        "uniform_q": {
+          "total": 2000,
+          "hits": 199,
+          "recall": 0.0995
+        },
+        "joint1_boundary": {
+          "total": 2000,
+          "hits": 209,
+          "recall": 0.1045
+        },
+        "wrist_singular": {
+          "total": 2000,
+          "hits": 546,
+          "recall": 0.273
+        }
+      }
+    },
+    "rm4d": {
+      "hits": 5942,
+      "total": 6000,
+      "recall": 0.9903333333333333,
+      "by_source": {
+        "uniform_q": {
+          "total": 2000,
+          "hits": 1970,
+          "recall": 0.985
+        },
+        "joint1_boundary": {
+          "total": 2000,
+          "hits": 1973,
+          "recall": 0.9865
+        },
+        "wrist_singular": {
+          "total": 2000,
+          "hits": 1999,
+          "recall": 0.9995
+        }
+      }
+    }
+  }
+}

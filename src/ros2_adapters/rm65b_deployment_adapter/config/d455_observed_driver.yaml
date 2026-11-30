@@ -1,0 +1,17 @@
+/camera:
+  ros__parameters:
+    enable_color: true
+    enable_depth: true
+    enable_infra: false
+    enable_infra1: false
+    enable_infra2: false
+    enable_gyro: false
+    enable_accel: false
+    enable_sync: false
+    publish_tf: true
+    tf_publish_rate: 0.0
+    align_depth.enable: true
+    rgb_camera.color_profile: 1280x720x15
+    rgb_camera.color_format: RGB8
+    depth_module.depth_profile: 640x480x15
+    depth_module.depth_format: Z16

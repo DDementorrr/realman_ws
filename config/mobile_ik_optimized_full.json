@@ -13,7 +13,8 @@
     "margin_weight": 0.2,
     "miss_timeout_s": 0.02,
     "hit_timeout_s": 0.05,
-    "cache_ik": true
+    "cache_ik": true,
+    "cache_map_seeds": true
   },
   "roll_prefilter": {
     "enabled": true,
@@ -25,8 +26,8 @@
   },
   "roll_select_mode": "full",
   "roll_top_k": 2,
-  "max_ik_per_roll": 5,
-  "max_solutions_per_roll": 4,
+  "max_ik_per_roll": 3,
+  "max_solutions_per_roll": 1,
   "cross_roll_selection": {
     "enabled": true,
     "weights": {

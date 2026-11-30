@@ -1,0 +1,361 @@
+{
+  "index": {
+    "samples": 2000,
+    "collision_free": 1941,
+    "fingerprint": "346dafdc181341a37b8aac7152a6c1d620985cbf877bbed5dd5ed159f64f8dad",
+    "policy": "all_nonadjacent_triangle_mesh_pairs",
+    "shared_raw_bytes": 205646,
+    "raw_sampling_seconds": 0.21124234000308206,
+    "ordinary": {
+      "index_seconds": 0.010830446997715626,
+      "cells": 1941,
+      "array_bytes": 124224,
+      "file_bytes": 15298,
+      "total_build_seconds": 0.2220727870007977
+    },
+    "rm4d": {
+      "index_seconds": 0.13862236799832317,
+      "cells": 1882,
+      "array_bytes": 105392,
+      "file_bytes": 11987,
+      "total_build_seconds": 0.34986470800140523,
+      "upstream_dense_bool_bytes": 632736,
+      "status": "approximate_requires_IK_limit_and_collision_recheck"
+    }
+  },
+  "evaluation": {
+    "test_seed": 91065,
+    "targets": 120,
+    "heldout_fk": 30,
+    "random_se3": 30,
+    "outer_bound": 30,
+    "random_ik_starts": 8,
+    "orientation_boundary_negative": 30,
+    "map_ik_starts": 4,
+    "max_nfev_per_start": 160,
+    "position_tolerance_m": 0.001,
+    "angle_tolerance_rad": 0.008726646259971648,
+    "warning": "IK failure is unknown, never negative ground truth; no trajectory/environment check",
+    "maps": {
+      "ordinary": {
+        "known_positive": 32,
+        "proven_negative": 86,
+        "unresolved": 2,
+        "tp": 0,
+        "fn": 32,
+        "fp": 0,
+        "tn": 86,
+        "false_negative_rate": 1.0,
+        "false_positive_rate": 0.0,
+        "positive_predictive_value_on_resolved": null,
+        "unresolved_hits": 0,
+        "hits": 0,
+        "hit_refined": 0,
+        "median_query_us": 86.10075,
+        "median_seed_ms": 0.2952324975922238,
+        "total_refinement_seconds": 0.513318181001523,
+        "heldout_ik_success": 30,
+        "by_source": {
+          "heldout_fk_general": {
+            "targets": 10,
+            "hits": 0,
+            "unresolved": 0
+          },
+          "heldout_fk_joint1_boundary": {
+            "targets": 10,
+            "hits": 0,
+            "unresolved": 0
+          },
+          "heldout_fk_wrist_singular": {
+            "targets": 10,
+            "hits": 0,
+            "unresolved": 0
+          },
+          "independent_se3": {
+            "targets": 30,
+            "hits": 0,
+            "unresolved": 2
+          },
+          "orientation_boundary_negative": {
+            "targets": 30,
+            "hits": 0,
+            "unresolved": 0
+          },
+          "outer_bound_negative": {
+            "targets": 30,
+            "hits": 0,
+            "unresolved": 0
+          }
+        }
+      },
+      "rm4d": {
+        "known_positive": 32,
+        "proven_negative": 86,
+        "unresolved": 2,
+        "tp": 2,
+        "fn": 30,
+        "fp": 1,
+        "tn": 85,
+        "false_negative_rate": 0.9375,
+        "false_positive_rate": 0.011627906976744186,
+        "positive_predictive_value_on_resolved": 0.6666666666666666,
+        "unresolved_hits": 0,
+        "hits": 3,
+        "hit_refined": 2,
+        "median_query_us": 27.81625,
+        "median_seed_ms": 0.2362294999329606,
+        "total_refinement_seconds": 0.5192299880000064,
+        "heldout_ik_success": 30,
+        "by_source": {
+          "heldout_fk_general": {
+            "targets": 10,
+            "hits": 0,
+            "unresolved": 0
+          },
+          "heldout_fk_joint1_boundary": {
+            "targets": 10,
+            "hits": 1,
+            "unresolved": 0
+          },
+          "heldout_fk_wrist_singular": {
+            "targets": 10,
+            "hits": 1,
+            "unresolved": 0
+          },
+          "independent_se3": {
+            "targets": 30,
+            "hits": 0,
+            "unresolved": 2
+          },
+          "orientation_boundary_negative": {
+            "targets": 30,
+            "hits": 1,
+            "unresolved": 0
+          },
+          "outer_bound_negative": {
+            "targets": 30,
+            "hits": 0,
+            "unresolved": 0
+          }
+        }
+      }
+    }
+  },
+  "verification": {
+    "shards": 4,
+    "checked_rows": 2000,
+    "full": true,
+    "errors": [],
+    "passed": true
+  },
+  "false_positive_examples": [
+    {
+      "id": 117,
+      "source": "orientation_boundary_negative",
+      "pose": [
+        0.2716263751738543,
+        0.13909619740292342,
+        0.7388942072857645,
+        0.3853270678575509,
+        -0.1748214205400812,
+        0.905380891484261,
+        0.035298201537969864
+      ],
+      "heldout_witness": null,
+      "geometric_exclusion": "outside_orientation_conditioned_wrist_sphere",
+      "maps": {
+        "ordinary": {
+          "hit": false,
+          "query_median_ns": 84354.5,
+          "seed_seconds": 0.0002804260002449155,
+          "refinement_seconds": 2.8441001632018015e-05,
+          "refinement": {
+            "status": "outside_orientation_conditioned_wrist_sphere",
+            "solution": null,
+            "attempts": []
+          }
+        },
+        "rm4d": {
+          "hit": true,
+          "query_median_ns": 28392.0,
+          "seed_seconds": 0.0003544869978213683,
+          "refinement_seconds": 2.600200241431594e-05,
+          "refinement": {
+            "status": "outside_orientation_conditioned_wrist_sphere",
+            "solution": null,
+            "attempts": []
+          }
+        }
+      },
+      "reference": "negative_geometric_proof"
+    }
+  ],
+  "missed_cell_but_solved_example": {
+    "target_base_T_flange": [
+      0.0,
+      0.0,
+      0.8505,
+      0.0,
+      0.0,
+      1.0,
+      0.0
+    ],
+    "geometric_exclusion": null,
+    "candidates": {
+      "ordinary": {
+        "grid_hit": false,
+        "seeds": [
+          [
+            -2.0066798136169015,
+            0.03773988829480057,
+            -0.3356256014039243,
+            0.10911303369298686,
+            0.6417023969709268,
+            -4.6196943428813215
+          ],
+          [
+            0.09208862016949615,
+            0.14256170371306887,
+            -0.19994534224625093,
+            -2.4785618846647868,
+            0.35579875953497053,
+            -3.545424173457533
+          ],
+          [
+            1.4918383012429683,
+            -0.10531776259136283,
+            0.006131272559952272,
+            -0.0019084796365160805,
+            -0.2429806530296006,
+            4.335689845514291
+          ],
+          [
+            2.575029852362048,
+            -0.2704333995041821,
+            0.32995799719278773,
+            1.4680580667953627,
+            0.4383579240527258,
+            -4.605842990927496
+          ]
+        ],
+        "interpretation": "unknown_no_cell",
+        "refinement": {
+          "status": "verified_endpoint",
+          "solution": {
+            "q": [
+              -1.8941965015788693,
+              0.001101624962944043,
+              -0.0024563778191049684,
+              0.0017787637197743305,
+              0.0013474092478113276,
+              -4.390771240956844
+            ],
+            "position_error_m": 4.894064066597291e-07,
+            "angle_error_rad": 1.2764980759041665e-06,
+            "collision_mask": 0,
+            "accepted": true,
+            "nfev": 10
+          },
+          "attempts": [
+            {
+              "q": [
+                -1.8941965015788693,
+                0.001101624962944043,
+                -0.0024563778191049684,
+                0.0017787637197743305,
+                0.0013474092478113276,
+                -4.390771240956844
+              ],
+              "position_error_m": 4.894064066597291e-07,
+              "angle_error_rad": 1.2764980759041665e-06,
+              "collision_mask": 0,
+              "accepted": true,
+              "nfev": 10
+            }
+          ]
+        }
+      },
+      "rm4d": {
+        "grid_hit": false,
+        "seeds": [
+          [
+            -2.0066798136169015,
+            0.03773988829480057,
+            -0.3356256014039243,
+            0.10911303369298686,
+            0.6417023969709268,
+            -4.6196943428813215
+          ],
+          [
+            0.09208862016949615,
+            0.14256170371306887,
+            -0.19994534224625093,
+            -2.4785618846647868,
+            0.35579875953497053,
+            -3.545424173457533
+          ],
+          [
+            1.4918383012429683,
+            -0.10531776259136283,
+            0.006131272559952272,
+            -0.0019084796365160805,
+            -0.2429806530296006,
+            4.335689845514291
+          ],
+          [
+            2.575029852362048,
+            -0.2704333995041821,
+            0.32995799719278773,
+            1.4680580667953627,
+            0.4383579240527258,
+            -4.605842990927496
+          ]
+        ],
+        "interpretation": "unknown_no_cell",
+        "refinement": {
+          "status": "verified_endpoint",
+          "solution": {
+            "q": [
+              -1.8941965015788693,
+              0.001101624962944043,
+              -0.0024563778191049684,
+              0.0017787637197743305,
+              0.0013474092478113276,
+              -4.390771240956844
+            ],
+            "position_error_m": 4.894064066597291e-07,
+            "angle_error_rad": 1.2764980759041665e-06,
+            "collision_mask": 0,
+            "accepted": true,
+            "nfev": 10
+          },
+          "attempts": [
+            {
+              "q": [
+                -1.8941965015788693,
+                0.001101624962944043,
+                -0.0024563778191049684,
+                0.0017787637197743305,
+                0.0013474092478113276,
+                -4.390771240956844
+              ],
+              "position_error_m": 4.894064066597291e-07,
+              "angle_error_rad": 1.2764980759041665e-06,
+              "collision_mask": 0,
+              "accepted": true,
+              "nfev": 10
+            }
+          ]
+        }
+      }
+    }
+  },
+  "pipeline_test": "PASS: SIGTERM/resume preserved 1000 samples; fingerprint, stale index, corruption rejection and narrowed-limit replay passed.",
+  "wrapper_verification": {
+    "shards": 1,
+    "checked_rows": 5000,
+    "full": true,
+    "errors": [],
+    "passed": true
+  }
+}

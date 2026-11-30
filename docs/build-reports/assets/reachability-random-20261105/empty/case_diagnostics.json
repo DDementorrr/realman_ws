@@ -1,0 +1,13 @@
+{
+  "cases": 90,
+  "position_distance_p50_m": 0.5850568609909783,
+  "position_distance_max_m": 1.129382660761686,
+  "witness_straight_self_collision": 0,
+  "witness_straight_environment_collision": 0,
+  "note": "Post-scoring only. Collision of start-to-witness joint interpolation does not prove all paths/IK branches blocked. random_wrist_singular is generator label for |q5|<=1e-4; see measured Jacobian conditioning.",
+  "normalized_jacobian_min_singular_median_by_family": {
+    "random_joint1_boundary": 0.10905553234667677,
+    "random_uniform": 0.07169980575179084,
+    "random_wrist_singular": 8.612954774307855e-06
+  }
+}

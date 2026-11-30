@@ -36,11 +36,7 @@ def continue_on_success(label, next_actions):
 
 
 def launch_setup(context):
-    if LaunchConfiguration("pick_place_attachment").perform(context).lower() in {"1", "true", "yes"}:
-        raise RuntimeError("FROZEN: fixed-attachment simulation is disabled; use visual physical-contact grasping")
     with_gripper = LaunchConfiguration("with_gripper").perform(context).lower() in {"1", "true", "yes"}
-    physical_grasp = LaunchConfiguration("physical_grasp").perform(context).lower() in {"1", "true", "yes"}
-    enable_mtc_execution = LaunchConfiguration("enable_mtc_execution").perform(context).lower() in {"1", "true", "yes"}
     gripper_model = LaunchConfiguration("gripper_model").perform(context)
     if gripper_model != "ctag2f120":
         raise RuntimeError("统一模型只允许标准 CTAG2F120；历史 F110 已归档")
@@ -49,8 +45,6 @@ def launch_setup(context):
     if not LaunchConfiguration("wrist_camera").perform(context).lower() in {"1", "true", "yes"}:
         raise RuntimeError("基准模型包含固定相机几何，仅可关闭 wrist_camera_sensor")
     deployed = True
-    if deployed and (physical_grasp or enable_mtc_execution):
-        raise RuntimeError("CTAG deployment profile has not validated physical grasp/MTC; use independent inspection simulation")
     planner_id = LaunchConfiguration("planner_id").perform(context)
     allowed_planners = {
         "RRTConnectkConfigDefault",
@@ -193,11 +187,7 @@ def launch_setup(context):
         parameters=[
             moveit_config.to_dict(),
             {"use_sim_time": True},
-            # Contact-mode Gazebo hand motion settles slower than its nominal
-            # trajectory duration; allow the controller time to report success.
             {"trajectory_execution.allowed_execution_duration_scaling": 5.0},
-            *([{"trajectory_execution.allowed_start_tolerance": 0.02}] if physical_grasp else []),
-            *([{"capabilities": "move_group/ExecuteTaskSolutionCapability"}] if enable_mtc_execution else []),
         ],
         output="screen",
     )
@@ -300,12 +290,8 @@ def generate_launch_description():
             DeclareLaunchArgument("headless", default_value="false"),
             DeclareLaunchArgument("with_gripper", default_value="true"),
             DeclareLaunchArgument("gripper_model", default_value="ctag2f120"),
-            DeclareLaunchArgument("pick_place_attachment", default_value="false"),
-            DeclareLaunchArgument("physical_grasp", default_value="false"),
             DeclareLaunchArgument("wrist_camera", default_value="true"),
             DeclareLaunchArgument("wrist_camera_sensor", default_value="true"),
-            DeclareLaunchArgument("pad_compliance", default_value="false"),
-            DeclareLaunchArgument("enable_mtc_execution", default_value="false"),
             DeclareLaunchArgument("world_file", default_value=""),
             DeclareLaunchArgument("mobile_base", default_value="false"),
             DeclareLaunchArgument("planner_id", default_value="RRTConnectkConfigDefault"),

@@ -1,0 +1,29 @@
+rm_driver:
+  ros__parameters:
+    arm_ip: 192.168.124.18
+    tcp_port: 8080
+    arm_type: RM_65
+    arm_dof: 6
+    # INVALID for the current official driver: these values do not enable TCP
+    # polling. Kept for diagnosis only; use rm65_site_feedback.yaml instead.
+    udp_ip: ""
+    udp_cycle: 0
+    udp_port: 0
+    udp_force_coordinate: 0
+    udp_hand: false
+    udp_plus_base: false
+    udp_plus_state: false
+    udp_joint_speed_state: false
+    udp_lift_state: false
+    udp_expand_state: false
+    udp_arm_current_status: false
+    udp_aloha_state: false
+    trajectory_mode: 0
+    radio: 0
+    arm_joints:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - joint6

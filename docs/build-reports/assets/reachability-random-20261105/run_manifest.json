@@ -1,0 +1,23 @@
+{
+  "scope": "Offline random-pose simulation; no random trajectory execution; no hardware/camera connection",
+  "counts": {
+    "unique_targets_per_scene": 90,
+    "repeats_per_method": 3,
+    "methods": 4,
+    "scenes": 2,
+    "trials": 2160
+  },
+  "map_fingerprint": "08286e1671d5cd22247b99d663c670925246b6893c2610053c960bd7f572b9c4",
+  "deployment_commit": "23af4005736be20574f3e7247e6365758d32ead9",
+  "code_hashes": {
+    "scripts/benchmark_inspection_map_moveit.py": "d68866a1b40ab30147348dfe11b24e9ecbc9c8639fd66aa873eef93ab05c6c2d",
+    "scripts/analyze_random_map_moveit.py": "e0885e0228e35beb589a564f31d16028ba811a2b446d37a5616f7b696dca7cdb",
+    "scripts/diagnose_random_benchmark_cases.py": "4931a8df2d7773fa9367697d27ac5ec3933d56a525e7f3fc1fc5fd94278a7ab9"
+  },
+  "initialization_difference": "empty snapshot removes previous existing box; box snapshot first queries existence before removing. No change to generation/solver/scoring.",
+  "solver_budget": "2 seconds submission budget; response and validation not preempted. Also report strict solve_ms<=2000 success count.",
+  "exploration_excluded": "directories without -final ran during SDK build and are not report results",
+  "runtime_checks": "PASS RM65B arm controller listed\nPASS joint-state broadcaster listed\nPASS controllers active\nPASS MoveIt move action\nPASS trajectory action\nPASS joint state joint1\nPASS joint state joint2\nPASS joint state joint3\nPASS joint state joint4\nPASS joint state joint5\nPASS joint state joint6\nPASS isolated Gazebo description\nPASS Gazebo world control\n",
+  "preservation_check": "PASS all 200 original sample checksum entries; upstream and deployment git status clean",
+  "shutdown": "After all trials and analysis: MoveIt exit -11 on SIGINT; Gazebo escalated to SIGTERM; launched processes exited. Preserved simulation.log; shutdown issue uninvestigated."
+}

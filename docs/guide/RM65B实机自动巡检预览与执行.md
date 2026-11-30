@@ -11,6 +11,8 @@ cd /home/ww/realman_ws
 bash scripts/start_hardware_stack_udp.sh
 ```
 
+此脚本通过统一 bringup 启动 UDP 反馈、相机、ArUco 和选点节点，使用本机 ROS 域 43。它保持 `allow_execution:=false`，即不启用 MoveIt 通用轨迹执行。下方巡检程序另用 MoveJ 并等待现场确认。
+
 终端二：
 
 ```bash

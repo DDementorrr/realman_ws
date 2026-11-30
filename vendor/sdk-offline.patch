@@ -1,0 +1,75 @@
+diff --git a/CMake/external_fastcdr.cmake b/CMake/external_fastcdr.cmake
+index d97c04333a..ffd5ba67da 100644
+--- a/CMake/external_fastcdr.cmake
++++ b/CMake/external_fastcdr.cmake
+@@ -5,7 +5,11 @@
+ # This is used for ROS2 bag file read/write without requiring full DDS support
+ # Uses configure-time git clone + add_subdirectory (compatible with CMake 3.10+)
+ 
+-set(FASTCDR_SOURCE_DIR ${CMAKE_BINARY_DIR}/third-party/fastcdr)
++if(REALMAN_SDK_DEPS)
++    set(FASTCDR_SOURCE_DIR "${REALMAN_SDK_DEPS}/fastcdr")
++else()
++    set(FASTCDR_SOURCE_DIR ${CMAKE_BINARY_DIR}/third-party/fastcdr)
++endif()
+ 
+ function(get_fastcdr_only)
+     message(STATUS "Fetching fastcdr...")
+diff --git a/CMake/external_json.cmake b/CMake/external_json.cmake
+index 74fd1199ea..6c252aab45 100644
+--- a/CMake/external_json.cmake
++++ b/CMake/external_json.cmake
+@@ -1,3 +1,9 @@
++# Workspace offline source override; see vendor/sdk-offline.patch.
++if(REALMAN_SDK_DEPS)
++    file(CREATE_LINK "${REALMAN_SDK_DEPS}/json" "${CMAKE_BINARY_DIR}/third-party/json" SYMBOLIC)
++    add_subdirectory("${REALMAN_SDK_DEPS}/json" "${CMAKE_BINARY_DIR}/third-party/json-build")
++    return()
++endif()
+ cmake_minimum_required(VERSION 3.10)
+ include(ExternalProject)
+ 
+diff --git a/CMake/external_sqlite3.cmake b/CMake/external_sqlite3.cmake
+index 4cd2bbba5c..e6f4555443 100644
+--- a/CMake/external_sqlite3.cmake
++++ b/CMake/external_sqlite3.cmake
+@@ -7,7 +7,9 @@ if(POLICY CMP0135) # suppress warning for cmake 3.24+
+     cmake_policy(SET CMP0135 NEW)
+ endif()
+ 
+-if(NOT TARGET sqlite3)
++if(REALMAN_SDK_DEPS)
++    add_custom_target(sqlite3)
++elseif(NOT TARGET sqlite3)
+     include(ExternalProject)
+     ExternalProject_Add(sqlite3
+         URL ${SQLITE3_DOWNLOAD_URL}
+@@ -17,8 +19,12 @@ if(NOT TARGET sqlite3)
+     )
+ endif()
+ 
+-ExternalProject_Get_Property(sqlite3 SOURCE_DIR)
+-set(sqlite3_SOURCE_DIR ${SOURCE_DIR})
++if(REALMAN_SDK_DEPS)
++    set(sqlite3_SOURCE_DIR "${REALMAN_SDK_DEPS}/sqlite3")
++else()
++    ExternalProject_Get_Property(sqlite3 SOURCE_DIR)
++    set(sqlite3_SOURCE_DIR ${SOURCE_DIR})
++endif()
+ set(HEADER_DIR_SQLITE3 ${sqlite3_SOURCE_DIR})
+ set(SQLITE3_SOURCES "${sqlite3_SOURCE_DIR}/sqlite3.c")
+ 
+diff --git a/CMake/external_yaml_cpp.cmake b/CMake/external_yaml_cpp.cmake
+index 247ff2218d..1b55346ee4 100644
+--- a/CMake/external_yaml_cpp.cmake
++++ b/CMake/external_yaml_cpp.cmake
+@@ -1,3 +1,9 @@
++if(REALMAN_SDK_DEPS)
++    add_custom_target(yaml_cpp)
++    set(yaml_cpp_SOURCE_DIR "${REALMAN_SDK_DEPS}/yaml_cpp")
++    set(HEADER_DIR_YAML_CPP "${yaml_cpp_SOURCE_DIR}/include")
++    return()
++endif()
+ # Fetch yaml-cpp headers for rosbag2 metadata parsing
+ 
+ if(NOT TARGET yaml_cpp)

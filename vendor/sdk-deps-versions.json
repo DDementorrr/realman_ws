@@ -1,0 +1,19 @@
+[
+  {
+    "name": "json",
+    "commit": "55f93686c01528224f448c19128836e7df245f72"
+  },
+  {
+    "name": "fastcdr",
+    "commit": "d6069f345be2e5b34534815a82c3ecfaecb37406"
+  },
+  {
+    "name": "yaml_cpp",
+    "commit": "0579ae3d976091d7d664aa9d2527e0d0cff25763"
+  },
+  {
+    "name": "sqlite3",
+    "version": "3.49.1",
+    "sqlite3_c_sha256": "ff80c36ef1bb44eb357c7ff1d15be77540d41c28fb671088215a6cd12785c5d3"
+  }
+]

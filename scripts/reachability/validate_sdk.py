@@ -19,7 +19,7 @@ def main():
     p.add_argument('--save', type=Path, required=True)
     args = p.parse_args()
     model = RM65Model(load_config(args.config))
-    driver = ROOT / 'upstream/realman_ros2/rm_driver'
+    driver = ROOT / 'src/realman_rm65/rm_driver'
     library = driver / 'lib/linux_x86_c++_v1.1.5/libapi_cpp.so'
     source = Path(__file__).parent / 'sdk_probe.cpp'
     qs = [[0, 0, 0, 0, 0, 0], [0, .5, -1, 0, .5, 0], [.4, -.6, 1.1, .3, -.7, 1.2],

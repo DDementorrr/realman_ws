@@ -1,0 +1,38 @@
+{
+  "scope": "Offline preparation only; no hardware initialization or device enumeration",
+  "sdk": {
+    "tag": "v2.58.3",
+    "commit": "dfd6aa91250f5c31521d72d627865417989bb4e7",
+    "prefix": "/home/ww/realman_hardware_ws/sdk",
+    "backend": "RSUSB; no kernel/DKMS patch"
+  },
+  "ros_wrapper": {
+    "tag": "4.58.3",
+    "commit": "60c850958d651130fc2cc3d10efb37ff5be93da5"
+  },
+  "local_ros_dependency": "diagnostic_updater 4.0.7 extracted with dpkg-deb -x into vendor/ros-deps; not system installed",
+  "deployment_camera": {
+    "serial": "313522302736",
+    "firmware_recorded": "5.17.3.10",
+    "firmware_modified": false,
+    "color": "1280x720x15",
+    "depth": "640x480x15",
+    "aligned_depth": true
+  },
+  "downloads": {
+    "ros-humble-diagnostic-updater_4.0.7-1jammy.20260907.223805_amd64.deb": "8687b9e56d001d02e622a8c62100e06ae277fe4209f0c32919cc9d3af3ea9ae0",
+    "ros-humble-librealsense2_2.58.4-1jammy.20260830.174155_amd64.deb": "e0e85a88993a50281dbc0107c2f575023055f53d3c5cef4be78f9852d7631088",
+    "ros-humble-realsense2-camera-msgs_4.58.4-1jammy.20260907.215954_amd64.deb": "c5e936ebdb4ae8ca13ac6a1af6256d5bd8c1086fb356c276f12cebbf2374b4ca",
+    "ros-humble-realsense2-camera_4.58.4-1jammy.20260915.211150_amd64.deb": "1d09b08511480bed13d7c13be8ee1c12bc4285bb6afda76bfe7bea3f3023713a",
+    "ros-humble-realsense2-description_4.58.4-1jammy.20260908.002050_amd64.deb": "94d2dac7bac9cde00243a853a9d98581afa15873b8c285173c2e5e502687b165"
+  },
+  "inactive_downloads": "Downloaded realsense 4.58.4 / SDK 2.58.4 debs are inactive fallbacks; active SDK/wrapper built from pinned exact source versions",
+  "local_tools": {
+    "source_hardware_env.sh": "c80e9b04f257fa3a1c6c50e8eb8b591dcd4a1240f3d54321e1e056acce39c1e0",
+    "tools/build_local.sh": "76ce6bb0fe5dd5a4fdb57bf01fd85b05e79cce9392054e956a46a36eb36d95f9",
+    "tools/start_d455_manual.sh": "8dc3c24dc96859c6b668e1c38bb4bd12982447a7958e9c9d44e9e6c93266b7cf",
+    "tools/verify_offline.sh": "0be0beb280bbfd898ecbb04738537316c052441acce97960e7a88812642ff1e5",
+    "config/d455_deployed.yaml": "9b65ee04cffb6890753ae9c4539c9244f6e892184276c41220ee496a0f4e87af",
+    "tools/make_rm65_params.py": "9c7def93cd463bb5d596be3277326245b57ffe965fc139bb5c6571005c2d883f"
+  }
+}

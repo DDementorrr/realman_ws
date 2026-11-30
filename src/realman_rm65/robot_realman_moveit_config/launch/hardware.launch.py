@@ -5,6 +5,7 @@ Default: feedback visualization and planning. Real driver and execution are off.
 """
 import os
 from pathlib import Path
+from tempfile import mkdtemp
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -46,13 +47,12 @@ def setup(context):
                                  mappings={'wrist_camera': 'true'})
               .robot_description_semantic(file_path=str(model/'config/rm65b.srdf'))
               .robot_description_kinematics(file_path='config/rm65b_deployed_kinematics.yaml')
+              .joint_limits(file_path=str(model/'config/rm65b_joint_limits.yaml'))
               .trajectory_execution(file_path='config/rm65b_hardware_moveit_controllers.yaml')
               .planning_scene_monitor(publish_robot_description=True, publish_robot_description_semantic=True)
               .planning_pipelines(default_planning_pipeline='ompl', pipelines=['ompl'])
               .to_moveit_configs())
     # 六轴规划限位随固定基准模型归档，避免依赖临时模型副本。
-    moveit.joint_limits['robot_description_planning'] = yaml.safe_load(
-        (model/'config/rm65b_joint_limits.yaml').read_text())
     # Planning defaults only; real motion is separately gated. Keep the
     # simulation profile unchanged and retain the controller's own MoveJ ramps.
     moveit.joint_limits['robot_description_planning']['default_velocity_scaling_factor'] = 0.05
@@ -83,8 +83,9 @@ def setup(context):
         ])
     if start_aruco:
         ws = Path(__file__).resolve().parents[4]
-        run_dir = ws/'records'/f"commissioning-{os.environ.get('REALMAN_MODEL_VERSION', 'rm65b')}"
-        run_dir.mkdir(parents=True, exist_ok=False)
+        records = ws / 'records'
+        records.mkdir(exist_ok=True)
+        run_dir = Path(mkdtemp(prefix='commissioning-rm65b-', dir=records))
         nodes.append(ExecuteProcess(cmd=['/usr/bin/python3', str(ws/'tools/commissioning_aruco.py'),
                                          '--output', str(run_dir/'aruco'), '--seconds', '0',
                                          '--size-m', '0.05', '--confirmed-id', '0', '--confirmed-id', '2',

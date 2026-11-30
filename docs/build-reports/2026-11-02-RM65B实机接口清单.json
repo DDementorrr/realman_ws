@@ -1,0 +1,656 @@
+{
+  "date": "2026-11-02",
+  "scope": "Static source inventory; endpoints are source expressions, not a live ROS graph. Official definitions are from the shared baseline, not installed deployment introspection.",
+  "sources": {
+    "deployment": {
+      "path": "reaman-inspection",
+      "commit": "a8725362a589c43be26d221c91693cf13529af4e",
+      "branch": "main"
+    },
+    "official": {
+      "path": "upstream/realman_ros2",
+      "commit": "c941b565e4f9174afa36561f143ef5fbbb744750"
+    },
+    "vendor_patch": {
+      "path": "reaman-inspection/ros2_ws/src/vendor_patches/ros2_rm_robot_local.patch",
+      "commit_in_patch": "21febd0993878b906e2ef93f59de080b8b1b2924",
+      "dry_apply_check": "PASS; not applied",
+      "sha256": "4a608ab881d9aa052521997511d03a17f1486a509c2915467a758a6016763b2b"
+    }
+  },
+  "official_message_definitions": [
+    {
+      "type": "rm_ros_interfaces/msg/Jointenflag",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Jointenflag.msg",
+      "sha256": "6ae580dc4198f3d96ffd2097d7680ea2d7984a97cf5749ee6965ab9f4f1180cd",
+      "fields": [
+        "bool[] joint_en_flag"
+      ],
+      "raw_definition": "bool[] joint_en_flag\n"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Jointerrorcode",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Jointerrorcode.msg",
+      "sha256": "b1242a1696bd5a16061d2852e20972b606668623b372ded357266ac9f0c799a0",
+      "fields": [
+        "uint16[] joint_error",
+        "uint8 dof"
+      ],
+      "raw_definition": "uint16[] joint_error   #每个关节报错信息\nuint8 dof\n"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Jointpos",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Jointpos.msg",
+      "sha256": "37c3363695b73e2898bc16301ead1ee2406d3e326b88b27605f1a7bccc1624c2",
+      "fields": [
+        "float32[] joint",
+        "bool follow",
+        "float32 expand",
+        "uint8 dof"
+      ],
+      "raw_definition": "#control arm joints without planning\n\nfloat32[] joint\nbool follow\nfloat32 expand\nuint8 dof"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Jointposcustom",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Jointposcustom.msg",
+      "sha256": "270d08ab0ec3751ebf0354fd452f2eb5a9cf0231cce7fb2a744bfb40e1698fda",
+      "fields": [
+        "float32[] joint",
+        "bool follow",
+        "float32 expand",
+        "uint8 dof",
+        "uint8 trajectory_mode",
+        "uint8 radio"
+      ],
+      "raw_definition": "#control arm joints without planning\n\nfloat32[] joint\nbool follow\nfloat32 expand\nuint8 dof\nuint8 trajectory_mode\nuint8 radio"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Jointspeed",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Jointspeed.msg",
+      "sha256": "86e5af342a97a6798cab79fd9f364c034d60f547ca6dda08e9afddb3412bc078",
+      "fields": [
+        "float32[] joint_speed"
+      ],
+      "raw_definition": "float32[] joint_speed"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Modbusreaddata",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Modbusreaddata.msg",
+      "sha256": "9bcf02307315f8f5251fa2d33e297498e387b5155a0e4513ad96169b0372de9a",
+      "fields": [
+        "int32[] read_data",
+        "bool state"
+      ],
+      "raw_definition": "int32[] read_data    # 读取到的modbus数据\nbool state           # 查询状态信息，失败为false，成功true"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Modbusrtureadparams",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Modbusrtureadparams.msg",
+      "sha256": "640a6365edf0f930f3ba2df2a2e8d5cf29ef89621f4ac1e19330dcf8499fd182",
+      "fields": [
+        "int32 address",
+        "int32 device",
+        "int32 type",
+        "int32 num"
+      ],
+      "raw_definition": "int32 address     # 数据起始地址\nint32 device      # 外设设备地址\t\nint32 type        # 0-控制器端modbus主机；1-工具端modbus主机。\nint32 num         # 要读的数据的数量，数据长度不超过109"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Modbusrtuwriteparams",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Modbusrtuwriteparams.msg",
+      "sha256": "37d6cb649b7c63406617e49e57c3b987e1aedd9a89c50515830631d11af9bda8",
+      "fields": [
+        "int32 address",
+        "int32 device",
+        "int32 type",
+        "int32 num",
+        "int32[] data"
+      ],
+      "raw_definition": "int32 address    # 数据起始地址\nint32 device     # 外设设备地址\nint32 type        # 0-控制器端modbus主机；1-工具端modbus主机。\nint32 num         # 要写的数据的数量，最大不超过100\nint32[] data     # 要写的数据，数据长度不超过100"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Movej",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Movej.msg",
+      "sha256": "bcc2ac4d767b576b7416ff698444f61de7192d7947d536513b34f3cae6d4b704",
+      "fields": [
+        "float32[] joint",
+        "uint8 speed",
+        "bool block",
+        "uint8 trajectory_connect",
+        "uint8 dof"
+      ],
+      "raw_definition": "float32[] joint\nuint8 speed\nbool block\nuint8 trajectory_connect   #0 代表立即规划，1 代表和下一条轨迹一起规划，当为 1 时，轨迹不会立即执行\nuint8 dof\n"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Movejp",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Movejp.msg",
+      "sha256": "8dd2410b0536bbfeb255157980a852b2a6f28ebc4662821184bc6d7ebd9a26f3",
+      "fields": [
+        "geometry_msgs/Pose pose",
+        "uint8 speed",
+        "uint8 trajectory_connect",
+        "bool block"
+      ],
+      "raw_definition": "geometry_msgs/Pose pose\nuint8 speed\nuint8 trajectory_connect   #0 代表立即规划，1 代表和下一条轨迹一起规划，当为 1 时，轨迹不会立即执行\nbool block"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/RS485params",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/RS485params.msg",
+      "sha256": "3bf72fbe580601212afe45128d91b571ec07983cf4a1140af9dc925944de58e3",
+      "fields": [
+        "int32 mode",
+        "int32 baudrate",
+        "bool state"
+      ],
+      "raw_definition": "int32 mode     # 0代表默认RS485串行通讯，1代表modbus-RTU主站模式，2-代表modbus-RTU从站模式。\nint32 baudrate # 波特率(当前支持9600 19200 38400 57600 115200 230400 460800)\nbool state     # 查询状态 true查询成功 false查询失败"
+    },
+    {
+      "type": "rm_ros_interfaces/msg/Stop",
+      "source": "upstream/realman_ros2/rm_ros_interfaces/msg/Stop.msg",
+      "sha256": "bdae9de63e15069cffa526336e47edc73b3e50afac62a0313b66b832f43b2d65",
+      "fields": [
+        "bool state"
+      ],
+      "raw_definition": "bool state #true: 急停 false:恢复\n"
+    }
+  ],
+  "source_io": [
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 252,
+      "kind": "create_subscription",
+      "type_expression": "Image",
+      "endpoint": "g('camera_topic').value"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 254,
+      "kind": "create_subscription",
+      "type_expression": "CameraInfo",
+      "endpoint": "g('camera_info_topic').value"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 261,
+      "kind": "create_publisher",
+      "type_expression": "Movejp",
+      "endpoint": "/rm_driver/movej_p_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 262,
+      "kind": "create_publisher",
+      "type_expression": "Movej",
+      "endpoint": "/rm_driver/movej_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 263,
+      "kind": "create_subscription",
+      "type_expression": "JointState",
+      "endpoint": "/joint_states"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 265,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "/rm_driver/movej_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 267,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "/rm_driver/movej_p_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 270,
+      "kind": "create_subscription",
+      "type_expression": "Pose",
+      "endpoint": "/rm_driver/udp_arm_position"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 257,
+      "kind": "create_subscription",
+      "type_expression": "Image",
+      "endpoint": "g('camera_topic_fallback').value"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 259,
+      "kind": "create_subscription",
+      "type_expression": "CameraInfo",
+      "endpoint": "g('camera_info_topic_fallback').value"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 283,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "f'/inspection/vision/{name}'"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/align_node.py",
+      "line": 560,
+      "kind": "create_client",
+      "type_expression": "GetPositionIK",
+      "endpoint": "/compute_ik"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 141,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "/inspection/arm/go_stow"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 143,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "/inspection/arm/go_home"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 145,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "/inspection/arm/move_next_waypoint"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 147,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "/inspection/arm/reset_waypoints"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 149,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "/inspection/arm/reload_waypoints"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 151,
+      "kind": "create_service",
+      "type_expression": "SetBool",
+      "endpoint": "/inspection/arm/set_power"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 153,
+      "kind": "create_service",
+      "type_expression": "SetBool",
+      "endpoint": "/inspection/arm/set_enable"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 155,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "/inspection/arm/status"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 109,
+      "kind": "create_publisher",
+      "type_expression": "Movej",
+      "endpoint": "rm_driver/movej_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 111,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/movej_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 115,
+      "kind": "create_publisher",
+      "type_expression": "Int8",
+      "endpoint": "rm_driver/arm_power_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 118,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/arm_power_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 121,
+      "kind": "create_publisher",
+      "type_expression": "Int8",
+      "endpoint": "rm_driver/arm_enable_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 124,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/arm_enable_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/arm_node.py",
+      "line": 129,
+      "kind": "create_subscription",
+      "type_expression": "Jointenflag",
+      "endpoint": "rm_driver/udp_joint_en_flag"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/vision_node.py",
+      "line": 53,
+      "kind": "create_subscription",
+      "type_expression": "Image",
+      "endpoint": "self.camera_topic"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/vision_node.py",
+      "line": 54,
+      "kind": "create_subscription",
+      "type_expression": "CameraInfo",
+      "endpoint": "gp('camera_info_topic').value"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/vision_node.py",
+      "line": 56,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "/inspection/vision/capture"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calib_node.py",
+      "line": 114,
+      "kind": "create_subscription",
+      "type_expression": "Image",
+      "endpoint": "gp('camera_topic').value"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calib_node.py",
+      "line": 116,
+      "kind": "create_subscription",
+      "type_expression": "CameraInfo",
+      "endpoint": "gp('camera_info_topic').value"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calib_node.py",
+      "line": 120,
+      "kind": "create_publisher",
+      "type_expression": "Movej",
+      "endpoint": "/rm_driver/movej_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calib_node.py",
+      "line": 123,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "/rm_driver/movej_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calib_node.py",
+      "line": 126,
+      "kind": "create_subscription",
+      "type_expression": "Jointenflag",
+      "endpoint": "/rm_driver/udp_joint_en_flag"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calib_node.py",
+      "line": 129,
+      "kind": "create_subscription",
+      "type_expression": "JointState",
+      "endpoint": "/joint_states"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calib_node.py",
+      "line": 131,
+      "kind": "create_client",
+      "type_expression": "SetBool",
+      "endpoint": "/inspection/arm/set_enable"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calib_node.py",
+      "line": 141,
+      "kind": "create_service",
+      "type_expression": "Trigger",
+      "endpoint": "f'/inspection/calib/{name}'"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/_canfd_goto.py",
+      "line": 87,
+      "kind": "create_publisher",
+      "type_expression": "Jointpos",
+      "endpoint": "rm_driver/movej_canfd_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/_canfd_goto.py",
+      "line": 88,
+      "kind": "create_publisher",
+      "type_expression": "Empty",
+      "endpoint": "rm_driver/move_stop_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/_canfd_goto.py",
+      "line": 93,
+      "kind": "create_subscription",
+      "type_expression": "JointState",
+      "endpoint": "/joint_states"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/_canfd_goto.py",
+      "line": 94,
+      "kind": "create_subscription",
+      "type_expression": "Jointspeed",
+      "endpoint": "/rm_driver/udp_joint_speed"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/_canfd_goto.py",
+      "line": 95,
+      "kind": "create_subscription",
+      "type_expression": "Jointerrorcode",
+      "endpoint": "/rm_driver/udp_joint_error_code"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/_go_pose.py",
+      "line": 30,
+      "kind": "create_subscription",
+      "type_expression": "JointState",
+      "endpoint": "/joint_states"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/_go_pose.py",
+      "line": 31,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/movej_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/_go_pose.py",
+      "line": 32,
+      "kind": "create_publisher",
+      "type_expression": "Movej",
+      "endpoint": "rm_driver/movej_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/scan_targets.py",
+      "line": 44,
+      "kind": "create_subscription",
+      "type_expression": "Image",
+      "endpoint": "/camera/color/image_raw"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/scan_targets.py",
+      "line": 46,
+      "kind": "create_subscription",
+      "type_expression": "CameraInfo",
+      "endpoint": "/camera/color/camera_info"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/scan_targets.py",
+      "line": 48,
+      "kind": "create_subscription",
+      "type_expression": "JointState",
+      "endpoint": "/joint_states"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/scan_targets.py",
+      "line": 49,
+      "kind": "create_publisher",
+      "type_expression": "Movej",
+      "endpoint": "rm_driver/movej_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/run_target.py",
+      "line": 50,
+      "kind": "create_client",
+      "type_expression": "Trigger",
+      "endpoint": "ns + '/plan_best_pose'"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/run_target.py",
+      "line": 51,
+      "kind": "create_client",
+      "type_expression": "Trigger",
+      "endpoint": "ns + '/align_to_target'"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/run_target.py",
+      "line": 52,
+      "kind": "create_client",
+      "type_expression": "Trigger",
+      "endpoint": "ns + '/snap_measure'"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/run_target.py",
+      "line": 53,
+      "kind": "create_client",
+      "type_expression": "SetParameters",
+      "endpoint": "/align_node/set_parameters"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/tools/run/run_target.py",
+      "line": 55,
+      "kind": "create_subscription",
+      "type_expression": "Image",
+      "endpoint": "/camera/color/image_raw"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_ctag.py",
+      "line": 75,
+      "kind": "create_publisher",
+      "type_expression": "UInt16",
+      "endpoint": "rm_driver/set_tool_voltage_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_ctag.py",
+      "line": 76,
+      "kind": "create_publisher",
+      "type_expression": "RS485params",
+      "endpoint": "rm_driver/set_controller_rs485_mode_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_ctag.py",
+      "line": 77,
+      "kind": "create_publisher",
+      "type_expression": "Modbusrtuwriteparams",
+      "endpoint": "rm_driver/write_modbus_rtu_registers_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_ctag.py",
+      "line": 78,
+      "kind": "create_publisher",
+      "type_expression": "Modbusrtureadparams",
+      "endpoint": "rm_driver/read_modbus_rtu_holding_registers_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_ctag.py",
+      "line": 80,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/set_tool_voltage_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_ctag.py",
+      "line": 82,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/set_controller_rs485_mode_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_ctag.py",
+      "line": 84,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/write_modbus_rtu_registers_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_ctag.py",
+      "line": 86,
+      "kind": "create_subscription",
+      "type_expression": "Modbusreaddata",
+      "endpoint": "rm_driver/read_modbus_rtu_holding_registers_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_read.py",
+      "line": 76,
+      "kind": "create_publisher",
+      "type_expression": "UInt16",
+      "endpoint": "rm_driver/set_tool_voltage_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_read.py",
+      "line": 77,
+      "kind": "create_publisher",
+      "type_expression": "RS485params",
+      "endpoint": "rm_driver/set_controller_rs485_mode_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_read.py",
+      "line": 78,
+      "kind": "create_publisher",
+      "type_expression": "Modbusrtureadparams",
+      "endpoint": "rm_driver/read_modbus_rtu_holding_registers_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_read.py",
+      "line": 79,
+      "kind": "create_publisher",
+      "type_expression": "Modbusrtuwriteparams",
+      "endpoint": "rm_driver/write_modbus_rtu_registers_cmd"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_read.py",
+      "line": 80,
+      "kind": "create_subscription",
+      "type_expression": "Modbusreaddata",
+      "endpoint": "rm_driver/read_modbus_rtu_holding_registers_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_read.py",
+      "line": 82,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/set_tool_voltage_result"
+    },
+    {
+      "source": "reaman-inspection/ros2_ws/src/gripper/_grip_read.py",
+      "line": 84,
+      "kind": "create_subscription",
+      "type_expression": "Bool",
+      "endpoint": "rm_driver/set_controller_rs485_mode_result"
+    }
+  ],
+  "runtime_data_missing": [
+    "calibration.yaml and hand-eye samples",
+    "actual RealSense parameters, CameraInfo and internal TF",
+    "installed vendor source and message/build versions",
+    "CTAG2F120D CAD equivalence, tool mount, TCP and payload",
+    "raw photos, scan/plan/CSV/logs"
+  ]
+}

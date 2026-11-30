@@ -8,7 +8,7 @@
 
 ## 模型与边界
 
-- 官方模型：`upstream/realman_ros2/rm_description/urdf/rm_65.urdf`，RealMan commit `c941b565e4f9174afa36561f143ef5fbbb744750`。用户已确认标准 Link6，无六维力传感器。部署使用同一标准 URDF。
+- 官方模型：历史地图使用 `rm_65.urdf`，原始参考现存于 `/home/ww/realman_ws-archive/upstream/realman_ros2/rm_description/urdf/`；工作区中的标准模型路径为 `src/realman_rm65/rm_description/urdf/rm_65.urdf`。原始参考为 RealMan commit `c941b565e4f9174afa36561f143ef5fbbb744750`。用户已确认标准 Link6，无六维力传感器。这是历史地图的模型身份；当前巡检部署使用控制器校准模型。
 - 地图表示 `base_link_T_Link6`，列向量，米、弧度、四元数 **xyzw**，关节顺序 `joint1…joint6`。Link6 原点不是质心；不加入夹爪 TCP、相机、安装座、地面或机身碰撞模型。
 - 位置采样限位取 **URDF ∩ 部署 profile 的规划位置限位 ∩ 接口 contract**；当前有效正负限位为 `[3.1, 2.268, 2.355, 3.1, 2.233, 6.28] rad`。速度、加速度、scaling 不决定静态可达范围。
 - FCL 对官方 STL 三角网格进行全部 15 对非相邻连杆碰撞检查；仅跳过 6 对相邻连杆。比现有 SRDF 的 `Never` 屏蔽更严格。保存完整碰撞位掩码，可按 manifest 的对照表检查每一对；不把三角网格替换成凸包。

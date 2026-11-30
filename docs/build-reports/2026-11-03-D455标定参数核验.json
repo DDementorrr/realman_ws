@@ -1,0 +1,444 @@
+{
+  "schema_version": 1,
+  "source_sha256": {
+    "reaman-inspection/交付资料/raw/calib_samples.yaml": "28ea025848d3e889b5fd7c2ce7add09daa5b1b76af80f9545aca6dce656fdbfe",
+    "reaman-inspection/交付资料/raw/calibration.yaml": "294695babe7ec7d93d58b0c5c17a863d89b376cf69a642839c9d039f0eac063a",
+    "reaman-inspection/交付资料/raw/camera_params.yaml": "611d3f7e96103ac6f983100f640ddbea3a764d0fb6db34eae3f353eb0de1dccb",
+    "reaman-inspection/交付资料/raw/caminfo_aligned.yaml": "341533e83aa77ba3a312149fc2ef4772a0d7d90083534d011b5ac59d248fa20c",
+    "reaman-inspection/交付资料/raw/caminfo_color.yaml": "47d2bfd2f5ee1ede554af7f980898e396b2fa1316f624d3d578236dd5d18ddab",
+    "reaman-inspection/交付资料/raw/caminfo_depth.yaml": "ecdf96579ce95a1b6b56535a084ee6a7d1ab519878b838a49ba03654d4ae3b75",
+    "reaman-inspection/交付资料/raw/caminfo_infra1.yaml": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reaman-inspection/交付资料/raw/tf_static.yaml": "19e9a4c63997501349d7feaa02c99f6fc1ddbf164300814301e6f93eceb8b82c",
+    "reaman-inspection/ros2_ws/src/inspection_pkg/inspection_pkg/calibration.py": "d2bf1201a5a1059b8743af53bd4114a384fdc2ebba7b181e3321508f0dc3755b"
+  },
+  "validation_scope": "offline replay and frame geometry; no held-out or hardware validation",
+  "saved_calibration": {
+    "T_tool_cam": [
+      [
+        -0.05942125728690928,
+        0.9981548992037922,
+        0.012486447769895671,
+        -0.11521945905567976
+      ],
+      [
+        -0.9979881632283762,
+        -0.05912501368186973,
+        -0.02288796218911595,
+        0.018673500178772815
+      ],
+      [
+        -0.022107470196624204,
+        -0.013821358565137746,
+        0.9996600571238803,
+        0.06475488274411983
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "method": "tsai",
+    "samples": 10,
+    "t_max_err_m": 0.012393423637417885,
+    "r_max_err_deg": 2.1142212132090443,
+    "calibrated_at": "2026-09-14T01:17:57"
+  },
+  "board": {
+    "type": "chessboard",
+    "cols": 6,
+    "rows": 4,
+    "square_size": 0.03
+  },
+  "sample_count": 12,
+  "replay": {
+    "quality": {
+      "t_max_err_m": 0.012393423637417885,
+      "r_max_err_deg": 2.1142212132090443,
+      "samples": 10
+    },
+    "inliers_zero_based": [
+      0,
+      1,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "rejected_zero_based": [
+      2,
+      11
+    ],
+    "flipped_zero_based": [
+      0,
+      1,
+      5,
+      9
+    ],
+    "max_matrix_difference": 0.0,
+    "errors": [
+      {
+        "index_zero_based": 0,
+        "translation_m": 0.006118513764089179,
+        "rotation_deg": 1.0940505145526107,
+        "reprojection_px": 0.20876623102415864
+      },
+      {
+        "index_zero_based": 1,
+        "translation_m": 0.006145487327905181,
+        "rotation_deg": 1.1392178136928663,
+        "reprojection_px": 0.2112159988167313
+      },
+      {
+        "index_zero_based": 2,
+        "translation_m": 0.012535813876384309,
+        "rotation_deg": 3.6392346889341796,
+        "reprojection_px": 1.0500352277934117
+      },
+      {
+        "index_zero_based": 3,
+        "translation_m": 0.00669455601325153,
+        "rotation_deg": 1.4100965433749124,
+        "reprojection_px": 0.6944008357096578
+      },
+      {
+        "index_zero_based": 4,
+        "translation_m": 0.012393423637417885,
+        "rotation_deg": 1.7606744473417162,
+        "reprojection_px": 0.7889130079879026
+      },
+      {
+        "index_zero_based": 5,
+        "translation_m": 0.007752666599551115,
+        "rotation_deg": 1.3572958002402953,
+        "reprojection_px": 0.24612412686234558
+      },
+      {
+        "index_zero_based": 6,
+        "translation_m": 0.011568811876605292,
+        "rotation_deg": 1.2255054797492335,
+        "reprojection_px": 1.0221817685787133
+      },
+      {
+        "index_zero_based": 7,
+        "translation_m": 0.004067943604104946,
+        "rotation_deg": 2.1142212132090443,
+        "reprojection_px": 0.8202344769789102
+      },
+      {
+        "index_zero_based": 8,
+        "translation_m": 0.006498857865548096,
+        "rotation_deg": 1.48026420065521,
+        "reprojection_px": 0.5972271227234387
+      },
+      {
+        "index_zero_based": 9,
+        "translation_m": 0.0038905211660960493,
+        "rotation_deg": 1.413799695456318,
+        "reprojection_px": 0.16581402118411193
+      },
+      {
+        "index_zero_based": 10,
+        "translation_m": 0.008138421353959188,
+        "rotation_deg": 1.3093179186642758,
+        "reprojection_px": 0.9284761483102846
+      },
+      {
+        "index_zero_based": 11,
+        "translation_m": 0.02066811679328836,
+        "rotation_deg": 1.242785811258257,
+        "reprojection_px": 0.9117819703479704
+      }
+    ]
+  },
+  "transforms": {
+    "mount": {
+      "parent": "Link6",
+      "child": "camera_link",
+      "xyz": [
+        -0.11144898318136545,
+        0.07771234725096691,
+        0.06646640722988206
+      ],
+      "rpy": [
+        1.0034697502764247,
+        -1.5427493925051636,
+        -1.0656816151009163
+      ],
+      "matrix": [
+        [
+          0.01357035180168228,
+          0.06233224375490949,
+          -0.9979631941812569,
+          -0.11144898318136545
+        ],
+        [
+          -0.0245411864859263,
+          0.9977752091641664,
+          0.061986790070682925,
+          0.07771234725096691
+        ],
+        [
+          0.9996067105206137,
+          0.023650018306176596,
+          0.015069867825430416,
+          0.06646640722988206
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source": "calibration.yaml:tf.matrix"
+    },
+    "color_optical": {
+      "parent": "camera_link",
+      "child": "camera_color_optical_frame",
+      "xyz": [
+        -0.00031313468934966726,
+        -0.05918299779295922,
+        7.737507985439152e-05
+      ],
+      "rpy": [
+        -1.569611343228402,
+        0.0028950157404803007,
+        -1.5692096487826088
+      ],
+      "matrix": [
+        [
+          0.0015866706974728695,
+          0.0011803883512947477,
+          0.999998044577807,
+          -0.00031313468934966726
+        ],
+        [
+          -0.9999945506768397,
+          0.0028968862059842145,
+          0.0015832456963728037,
+          -0.05918299779295922
+        ],
+        [
+          -0.002895011696571472,
+          -0.9999951073548559,
+          0.0011849783234340067,
+          7.737507985439152e-05
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source": "inverse(tf.matrix) @ hand_eye.T_tool_cam"
+    }
+  },
+  "camera_info": {
+    "color": {
+      "frame_id": "camera_color_optical_frame",
+      "width": 1280,
+      "height": 720,
+      "distortion_model": "plumb_bob",
+      "k": [
+        644.3939819335938,
+        0.0,
+        634.2482299804688,
+        0.0,
+        643.5549926757812,
+        366.1115417480469,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "d": [
+        -0.05629933252930641,
+        0.06630615144968033,
+        0.00015960095333866775,
+        0.00047435282613150775,
+        -0.021562140434980392
+      ],
+      "r": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "p": [
+        644.3939819335938,
+        0.0,
+        634.2482299804688,
+        0.0,
+        0.0,
+        643.5549926757812,
+        366.1115417480469,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "binning_x": 0,
+      "binning_y": 0,
+      "roi": {
+        "x_offset": 0,
+        "y_offset": 0,
+        "height": 0,
+        "width": 0,
+        "do_rectify": false
+      }
+    },
+    "depth": {
+      "frame_id": "camera_depth_optical_frame",
+      "width": 640,
+      "height": 480,
+      "distortion_model": "plumb_bob",
+      "k": [
+        391.22479248046875,
+        0.0,
+        320.6220397949219,
+        0.0,
+        391.22479248046875,
+        236.93309020996094,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "d": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "r": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "p": [
+        391.22479248046875,
+        0.0,
+        320.6220397949219,
+        0.0,
+        0.0,
+        391.22479248046875,
+        236.93309020996094,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "binning_x": 0,
+      "binning_y": 0,
+      "roi": {
+        "x_offset": 0,
+        "y_offset": 0,
+        "height": 0,
+        "width": 0,
+        "do_rectify": false
+      }
+    },
+    "aligned": {
+      "frame_id": "camera_color_optical_frame",
+      "width": 1280,
+      "height": 720,
+      "distortion_model": "plumb_bob",
+      "k": [
+        644.3939819335938,
+        0.0,
+        634.2482299804688,
+        0.0,
+        643.5549926757812,
+        366.1115417480469,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "d": [
+        -0.05629933252930641,
+        0.06630615144968033,
+        0.00015960095333866775,
+        0.00047435282613150775,
+        -0.021562140434980392
+      ],
+      "r": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "p": [
+        644.3939819335938,
+        0.0,
+        634.2482299804688,
+        0.0,
+        0.0,
+        643.5549926757812,
+        366.1115417480469,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "binning_x": 0,
+      "binning_y": 0,
+      "roi": {
+        "x_offset": 0,
+        "y_offset": 0,
+        "height": 0,
+        "width": 0,
+        "do_rectify": false
+      }
+    }
+  },
+  "observed_camera_parameters": {
+    "enable_color": true,
+    "enable_depth": true,
+    "enable_infra": false,
+    "enable_infra1": false,
+    "enable_infra2": false,
+    "enable_gyro": false,
+    "enable_accel": false,
+    "enable_sync": false,
+    "publish_tf": true,
+    "tf_publish_rate": 0.0,
+    "align_depth.enable": true,
+    "rgb_camera.color_profile": "1280x720x15",
+    "rgb_camera.color_format": "RGB8",
+    "depth_module.depth_profile": "640x480x15",
+    "depth_module.depth_format": "Z16"
+  },
+  "limitations": [
+    "No held-out validation",
+    "tf_static lacks Link6 and color transforms",
+    "Truncated quaternion for: camera_depth_optical_frame",
+    "infra1 CameraInfo is empty",
+    "ROS depth image encoding and scale not captured",
+    "Camera body/collision/mass and gripper mounting plate not measured"
+  ]
+}

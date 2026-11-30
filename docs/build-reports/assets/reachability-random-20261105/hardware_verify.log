@@ -1,0 +1,14 @@
+/home/ww/realman_hardware_ws/install/rm_driver
+/home/ww/realman_hardware_ws/install/rm_control
+/home/ww/realman_hardware_ws/install/rm_ros_interfaces
+/home/ww/realman_hardware_ws/install/rm_description
+/home/ww/realman_hardware_ws/install/rm_65_config
+/home/ww/realman_hardware_ws/install/inspection_pkg
+/home/ww/realman_hardware_ws/install/realsense2_camera
+/home/ww/realman_hardware_ws/install/realsense2_camera_msgs
+/home/ww/realman_hardware_ws/install/realsense2_description
+/home/ww/realman_hardware_ws/vendor/ros-deps/opt/ros/humble
+PASS dynamic dependencies: /home/ww/realman_hardware_ws/install/rm_driver/lib/rm_driver/rm_driver
+PASS dynamic dependencies: /home/ww/realman_hardware_ws/install/realsense2_camera/lib/librealsense2_camera.so
+PASS dynamic dependencies: /home/ww/realman_hardware_ws/install/realsense2_camera/lib/realsense2_camera/realsense2_camera_node
+PASS SDK API 2.58.3, RSUSB, ROS messages, OpenCV ArUco; no device enumeration or connection

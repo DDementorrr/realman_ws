@@ -1,0 +1,109 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+Visualization Manager:
+  Class: ''
+  Displays:
+  - Class: rviz_default_plugins/Image
+    Enabled: true
+    Max Value: 1
+    Median window: 5
+    Min Value: 0
+    Name: RGB
+    Normalize Range: true
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /camera/color/image_raw
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Enabled: true
+    Max Value: 1
+    Median window: 5
+    Min Value: 0
+    Name: Depth
+    Normalize Range: true
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /camera/depth/image_colorized
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Enabled: true
+    Max Value: 1
+    Median window: 5
+    Min Value: 0
+    Name: Aligned Depth
+    Normalize Range: true
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /camera/aligned_depth_to_color/image_colorized
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Enabled: true
+    Max Value: 1
+    Median window: 5
+    Min Value: 0
+    Name: 'ArUco: IDs 14,8,2 (50 mm)'
+    Normalize Range: true
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /commissioning/aruco/image
+    Value: true
+  - Class: rviz_default_plugins/Pose
+    Name: ID 14 pose (camera optical; depth check separate)
+    Enabled: true
+    Topic:
+      Value: /commissioning/aruco/id_14/pose
+      Reliability Policy: Reliable
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 2
+    Shape: Axes
+    Axes Length: 0.05
+    Axes Radius: 0.003
+  - Class: rviz_default_plugins/Pose
+    Name: ID 8 pose (camera optical; depth check separate)
+    Enabled: true
+    Topic:
+      Value: /commissioning/aruco/id_8/pose
+      Reliability Policy: Reliable
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 2
+    Shape: Axes
+    Axes Length: 0.05
+    Axes Radius: 0.003
+  - Class: rviz_default_plugins/Pose
+    Name: ID 2 pose (camera optical; depth check separate)
+    Enabled: true
+    Topic:
+      Value: /commissioning/aruco/id_2/pose
+      Reliability Policy: Reliable
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 2
+    Shape: Axes
+    Axes Length: 0.05
+    Axes Radius: 0.003
+  Enabled: true
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: camera_color_optical_frame
+    Frame Rate: 15
+  Name: root
+  Tools: []
+  Value: true
+Window Geometry:
+  Width: 1400
+  Height: 900

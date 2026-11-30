@@ -68,6 +68,8 @@ class MobileInspection(Inspection):
         super().__init__(args)
         self.mode = 'map_mobile'
         self.optimization = json.loads(args.optimization_config.read_text())
+        seed_config = self.optimization.get('seed_pool', {})
+        self.map_seed_cache = {} if seed_config.get('cache_map_seeds', False) else None
         self.ik_records = []
         self.ik_solution_cache = {}
         self.stats['ik_candidates'] = 0
@@ -407,6 +409,62 @@ class MobileInspection(Inspection):
         current_height = float(self.base[3] if current_height is None else current_height)
         deferred_rolls = {}
         roll_seeds = {}
+        cross_roll = self.optimization.get('cross_roll_selection', {})
+        cross_roll_enabled = bool(cross_roll.get('enabled', False))
+        pending_roll_solutions = []
+        pending_tier = None
+        primary_roll_counts = {}
+        rolls_seen_by_tier = {}
+
+        def select_ranked_roll_solution(candidates):
+            for candidate in sorted(candidates, key=lambda item: item[0]):
+                (total_cost, joints, camera, flange, roll, margin, dq, cost,
+                 candidate_view, candidate_id, site_height) = candidate
+                outbound = self.plan(current, self.joints_goal(joints), .55)
+                if outbound is None or not self.audit(np.vstack([current, self.trajectory_q(outbound)])):
+                    self.reject(stage, 'no_valid_arm_outbound_path', q=joints,
+                                station=self.station, id=mid, view=candidate_view,
+                                base_height_m=site_height)
+                    path_valid = False
+                else:
+                    inbound = self.plan(joints, self.joints_goal(home), .55)
+                    path_valid = (inbound is not None and
+                                  self.audit(np.vstack([joints, self.trajectory_q(inbound)])))
+                    if not path_valid:
+                        self.reject(stage, 'no_valid_arm_home_path', q=joints,
+                                    station=self.station, id=mid, view=candidate_view,
+                                    base_height_m=site_height)
+                for record in self.ik_records:
+                    if (record.get('view_candidate_id') == candidate_id and
+                            record.get('solution') is not None and
+                            np.allclose(record['solution'], joints)):
+                        record['path_valid'] = path_valid
+                        record['cost'] = dict(cost, total=total_cost)
+                if not path_valid:
+                    continue
+                for record in self.ik_records:
+                    if (record.get('view_candidate_id') == candidate_id and
+                            record.get('solution') is not None and
+                            np.allclose(record['solution'], joints)):
+                        record['selected'] = True
+                camera_world = base_tf(site, site_height) @ camera
+                for deferred_view, deferred_hit in deferred_rolls.get(
+                        int(candidate_view['tier']), []):
+                    self.reject(stage, 'roll_top_k_pruned_after_success', id=mid,
+                                tier=int(candidate_view['tier']),
+                                camera_roll_deg=float(deferred_view['roll_deg']),
+                                rm4d_hit=deferred_hit,
+                                retained_top_k=int(self.optimization.get('roll_top_k', 2)))
+                data = dict(candidate_view, q=joints, camera_world=camera_world,
+                            camera_base=camera, flange_base=flange,
+                            base_height_m=site_height, joint_margin=margin,
+                            camera_roll_deg=float(roll),
+                            camera_roll_mode='optical_axis_local', joint_delta_rad=dq,
+                            arm_outbound=self.trajectory_q(outbound),
+                            arm_home=self.trajectory_q(inbound))
+                return data, outbound
+            return None, None
+
         if self.optimization.get('roll_select_mode') == 'pruned':
             grouped_views = {}
             preview_counts = Counter()
@@ -449,6 +507,7 @@ class MobileInspection(Inspection):
                             map_hit = hit
                     ranked_rolls.append((best_score, view, map_hit))
                 ranked_rolls.sort(key=lambda item: item[0])
+                primary_roll_counts[int(tier)] = min(top_k, len(ranked_rolls))
                 retained.extend(item[1] for item in ranked_rolls)
                 deferred_rolls[int(tier)] = [
                     (item[1], item[2]) for item in ranked_rolls[top_k:]]
@@ -460,6 +519,20 @@ class MobileInspection(Inspection):
         stage_time_limit = {0: min(self.args.view_budget, 3.0),
                             1: self.args.view_budget, 2: self.args.view_budget}
         for view in views:
+            view_tier = int(view['tier'])
+            roll_index = rolls_seen_by_tier.get(view_tier, 0)
+            rolls_seen_by_tier[view_tier] = roll_index + 1
+            tier_changed = pending_tier is not None and view_tier != pending_tier
+            reached_pruned_fallback = (
+                cross_roll_enabled and self.optimization.get('roll_select_mode') == 'pruned' and
+                pending_tier == view_tier and
+                roll_index == primary_roll_counts.get(view_tier, 0))
+            if cross_roll_enabled and (tier_changed or reached_pruned_fallback):
+                selected, trajectory = select_ranked_roll_solution(pending_roll_solutions)
+                if selected is not None:
+                    return selected, trajectory
+                pending_roll_solutions = []
+            pending_tier = view_tier
             degradation_stage = int(view['degradation_stage'])
             if stage_counts[degradation_stage] >= stage_view_limit.get(degradation_stage, self.args.max_views):
                 continue
@@ -555,7 +628,7 @@ class MobileInspection(Inspection):
                     seed_sources = unique_sources[:max_requests]
                     seed_list = [seed for seed, _ in seed_sources]
                 else:
-                    seed_sources = [(self.normalize_seed(seed, current), 'current')]
+                    seed_sources = [(self.normalize_seed(current, current), 'current')]
                     seed_sources.extend((self.normalize_seed(seed, current), 'rm4d')
                                         for seed in seeds[:-2])
                     seed_sources.append((self.normalize_seed(seeds[-1], current), 'zero'))
@@ -601,7 +674,7 @@ class MobileInspection(Inspection):
                     solutions.append((joints, actual_camera, actual_flange, roll_deg))
                     roll_seeds.setdefault(int(view['tier']), []).append((roll_deg, joints.copy()))
                 eligible_solutions = []
-                cost_config = self.optimization.get('cross_roll_selection', {})
+                cost_config = cross_roll
                 weights = cost_config.get('weights', {})
                 for joints, camera, flange, roll in solutions:
                     margin = float(np.min(1-np.abs(joints)/np.array([3.1,2.268,2.355,3.1,2.233,6.28])))
@@ -631,6 +704,11 @@ class MobileInspection(Inspection):
                                                margin, dq, cost))
                 eligible_solutions.sort(key=lambda item: item[0])
                 for total_cost, joints, camera, flange, roll, margin, dq, cost in eligible_solutions:
+                    if cross_roll_enabled:
+                        pending_roll_solutions.append((
+                            total_cost, joints, camera, flange, roll, margin, dq, cost,
+                            view, candidate_id, site_height))
+                        continue
                     outbound = self.plan(current, self.joints_goal(joints), .55)
                     if outbound is None or not self.audit(np.vstack([current, self.trajectory_q(outbound)])):
                         for record in self.ik_records:
@@ -666,7 +744,12 @@ class MobileInspection(Inspection):
                                 joint_delta_rad=dq, arm_outbound=self.trajectory_q(outbound),
                                 arm_home=self.trajectory_q(inbound))
                     return data, outbound
-                self.reject(stage, 'no_accepted_camera_roll_solution', **details)
+                if not cross_roll_enabled or not eligible_solutions:
+                    self.reject(stage, 'no_accepted_camera_roll_solution', **details)
+        if cross_roll_enabled and pending_roll_solutions:
+            selected, trajectory = select_ranked_roll_solution(pending_roll_solutions)
+            if selected is not None:
+                return selected, trajectory
         self.reject(stage, 'view_search_limit_or_exhausted', id=mid, station=self.station)
         return None, None
 

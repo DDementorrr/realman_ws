@@ -17,7 +17,7 @@ from run import load_config
 def main():
     cfg = load_config(ROOT / 'scripts/reachability/config/offline.json')
     model = RM65Model(cfg)
-    driver = ROOT / 'upstream/realman_ros2/rm_driver'
+    driver = ROOT / 'src/realman_rm65/rm_driver'
     lib = driver / 'lib/linux_x86_c++_v1.1.5/libapi_cpp.so'
     source = ROOT / 'scripts/reachability_sdk_all_probe.cpp'
     q_cases = np.array([[0, 0, 0, 0, 0, 0], [0, .5, -1, 0, .5, 0],

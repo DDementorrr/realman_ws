@@ -26,7 +26,6 @@ def generate_launch_description():
                 'with_gripper': 'true', 'gripper_model': 'ctag2f120',
                 'wrist_camera': 'true', 'wrist_camera_sensor': 'true',
                 'world_file': str(gazebo/'worlds/visual_box.sdf'),
-                'physical_grasp': 'false', 'enable_mtc_execution': 'false',
                 'headless': LaunchConfiguration('headless'),
                 'use_rviz': LaunchConfiguration('use_rviz'),
             }.items()),

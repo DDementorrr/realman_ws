@@ -1,0 +1,381 @@
+{
+  "schema": 1,
+  "config": {
+    "schema": 1,
+    "urdf": "upstream/realman_ros2/rm_description/urdf/rm_65.urdf",
+    "planning_limits": "src/realman_rm65/robot_realman_moveit_config/config/rm65b_ctag2f120_joint_limits.yaml",
+    "interface_contract": "src/ros2_adapters/rm65b_deployment_adapter/rm65b_deployment_adapter/contract.py",
+    "srdf": "src/realman_rm65/robot_realman_moveit_config/config/rm65b_ctag2f120.srdf",
+    "rm4d_repo": "/home/ww/rm4d",
+    "seed": 6504,
+    "chunk_size": 500,
+    "voxel_m": 0.05,
+    "orientation_bins": [
+      24,
+      12,
+      24
+    ],
+    "theta_bins": 36,
+    "representatives": 4,
+    "xy_limits": [
+      -0.65,
+      0.65
+    ],
+    "z_limits": [
+      -0.4,
+      0.9
+    ]
+  },
+  "model": {
+    "base": "base_link",
+    "tip": "Link6",
+    "joint_names": [
+      "joint1",
+      "joint2",
+      "joint3",
+      "joint4",
+      "joint5",
+      "joint6"
+    ],
+    "units": "m,rad,xyzw",
+    "urdf_limits": [
+      [
+        -3.1,
+        3.1
+      ],
+      [
+        -2.268,
+        2.268
+      ],
+      [
+        -2.355,
+        2.355
+      ],
+      [
+        -3.1,
+        3.1
+      ],
+      [
+        -2.233,
+        2.233
+      ],
+      [
+        -6.28,
+        6.28
+      ]
+    ],
+    "planning_limits": [
+      [
+        -3.106686,
+        3.106686
+      ],
+      [
+        -2.268928,
+        2.268928
+      ],
+      [
+        -2.356194,
+        2.356194
+      ],
+      [
+        -3.106686,
+        3.106686
+      ],
+      [
+        -2.234021,
+        2.234021
+      ],
+      [
+        -6.283185,
+        6.283185
+      ]
+    ],
+    "interface_limits": [
+      [
+        -3.1,
+        3.1
+      ],
+      [
+        -2.268,
+        2.268
+      ],
+      [
+        -2.355,
+        2.355
+      ],
+      [
+        -3.1,
+        3.1
+      ],
+      [
+        -2.233,
+        2.233
+      ],
+      [
+        -6.28,
+        6.28
+      ]
+    ],
+    "effective_limits": [
+      [
+        -3.1,
+        3.1
+      ],
+      [
+        -2.268,
+        2.268
+      ],
+      [
+        -2.355,
+        2.355
+      ],
+      [
+        -3.1,
+        3.1
+      ],
+      [
+        -2.233,
+        2.233
+      ],
+      [
+        -6.28,
+        6.28
+      ]
+    ],
+    "collision_engine": "python-fcl triangle BVH, all nonadjacent pairs, no padding",
+    "collision_pairs": [
+      [
+        "base_link",
+        "Link2"
+      ],
+      [
+        "base_link",
+        "Link3"
+      ],
+      [
+        "base_link",
+        "Link4"
+      ],
+      [
+        "base_link",
+        "Link5"
+      ],
+      [
+        "base_link",
+        "Link6"
+      ],
+      [
+        "Link1",
+        "Link3"
+      ],
+      [
+        "Link1",
+        "Link4"
+      ],
+      [
+        "Link1",
+        "Link5"
+      ],
+      [
+        "Link1",
+        "Link6"
+      ],
+      [
+        "Link2",
+        "Link4"
+      ],
+      [
+        "Link2",
+        "Link5"
+      ],
+      [
+        "Link2",
+        "Link6"
+      ],
+      [
+        "Link3",
+        "Link5"
+      ],
+      [
+        "Link3",
+        "Link6"
+      ],
+      [
+        "Link4",
+        "Link6"
+      ]
+    ],
+    "srdf_active_pair_bits": 3484,
+    "source_hashes": {
+      "upstream/realman_ros2/rm_description/urdf/rm_65.urdf": "ed8800aef0cce10f20ce5e1bf4091b4e1d9dd3275b8e662fd44dde2e5dba6418",
+      "src/realman_rm65/robot_realman_moveit_config/config/rm65b_ctag2f120_joint_limits.yaml": "d41368a8ad6717569c360ad3507a49ac61096135874983cd421687e2ccabcdf6",
+      "src/realman_rm65/robot_realman_moveit_config/config/rm65b_ctag2f120.srdf": "ddff2db3f33ae24163cd0703166349f43ed3e20395ca90f7635344687d5e1d1b",
+      "src/ros2_adapters/rm65b_deployment_adapter/rm65b_deployment_adapter/contract.py": "2bfdee32a6ada0e13317c170055713460a7039cde8542cd0e6494b7c007e6e24",
+      "upstream/realman_ros2/rm_description/meshes/rm_65_arm/base_link.STL": "cab60b1d90f964f4fdb89e55809e5aae844ab3b7f585babc6aa232b080e2b445",
+      "upstream/realman_ros2/rm_description/meshes/rm_65_arm/link1.STL": "14756351009a3a6be8916068d67ff8b1ac0ed046ace47ceebe28ed8a8f2d7995",
+      "upstream/realman_ros2/rm_description/meshes/rm_65_arm/link2.STL": "fe6457ac59723c6e35e0c12c809c171d21b9165bf2f1782ddc8998c492706383",
+      "upstream/realman_ros2/rm_description/meshes/rm_65_arm/link3.STL": "caa28db987ecec82f4b5584f53c0a4c10460177912bef8bdc70dff6f7e8e9219",
+      "upstream/realman_ros2/rm_description/meshes/rm_65_arm/link4.STL": "7fc66e41318399ee534fbfc59fd49b830a36ece4a558de133f31a7644bac0580",
+      "upstream/realman_ros2/rm_description/meshes/rm_65_arm/link5.STL": "482832743269f83b98599dfbb3b3fb59c876df6ba61b7954c9a1e2928996d219",
+      "upstream/realman_ros2/rm_description/meshes/rm_65_arm/link6.STL": "e1334db72ddbf360c16309350b76b5190b255c55cda24fcb6c8fadfa7f84474b"
+    },
+    "official_commit": "c941b565e4f9174afa36561f143ef5fbbb744750",
+    "hardware_confirmation": "User confirmed standard Link6 without six-axis force sensor; firmware FK and individual calibration remain unverified"
+  },
+  "code": {
+    "validate_model.py": "db788d2cc1931804c5d290333701c1d01713fd77d79f261ac019dfb44a1d5cfd",
+    "test_pipeline.py": "3e694d6435b760864f37b7d65ee3fb37d6770b9bdef1bea13e0f43efb13cf569",
+    "sdk_probe.cpp": "381e1c0a938aea214862c3f2f7ef2ad94e804d969620eae58038be793b72c300",
+    "run.py": "ea15e8eea0242053fdc02d82916e99ffb9be85487d2dcbf759656d408a67a9df",
+    "sample_offline.sh": "334969c029de0aad9cc8a3b35c4825c394bfb97285cf21b524c0167b8e7cd3ce",
+    "validate_sdk.py": "fe63bdf6267e63438e568b14139b52092d910f895c15433a4218cd09fec874fa",
+    "maps.py": "3d34eddb990e319cadb0695e7dc14feba02badcabcde46d0bdd01a062b096f73",
+    "model.py": "79858de9cd9f310fa6647e04a2d984f8744a48439f8eec69766cb84aa8bfbdc1"
+  },
+  "rm4d_commit": "970aa03227685e755ac82949cb292db0d8524d29",
+  "rm4d_source_hashes": {
+    "rm4d/base_pos_grid.py": "1fb575a58a1c878e6bebd98fb5ee55245b0d82e4be044741998544878d939b75",
+    "rm4d/__init__.py": "22c2ec4b50abfe81ebe9f73534d334ff3ac8f921339626d74d340ef0d8d016ab",
+    "rm4d/construction.py": "b3b6e1ddb24de06bddb21f39e5ae248668f5bdfca630215ba542b6472a30ccb0",
+    "rm4d/zacharias5d_map.py": "7e3bf80cd4c55475f5919a02bbf22c5ecadf54530be7682b6f94533df73ec08e",
+    "rm4d/reachability_map.py": "9c2bc1643b61ce53a4d87cc2e6aad53197c888c2237d30bd7a18137b8896c814",
+    "rm4d/map_stats.py": "6371b21d80a97974196ee324c2e4dbf5d57ec9f028bc07719a339c9667230ab7",
+    "rm4d/zacharias_map.py": "a418f967ab8519c27847119ce384ca8c50884072f344016adeacc987e070819b",
+    "rm4d/rmap.py": "e245296458565e6cc4e20cecb700f1f8e3fe7ea13b1df64e3ac9c752970b66da",
+    "rm4d/robots/ur5e.py": "c1648d1bc73e718d599d124367d204111343a1de2073d765ba2e1861d13c96a1",
+    "rm4d/robots/__init__.py": "bc8388fcc7f86e683c13028454ae188369039a3a15cbcfe257c4c970793fd465",
+    "rm4d/robots/franka.py": "aa889b9594b8e301daaa8fb2d6c077ec5f2de0c2d597d92b40a91829a37c36c8",
+    "rm4d/robots/simulator.py": "6b73fdab5a8ef01ccfdfceca25cd9ef80265b8f98b66cf412b4df4c00fec38a4",
+    "rm4d/robots/base.py": "2491a45d872b94c48cea293340902869ebb5584727e51ed77a6093c938d0676e",
+    "rm4d/robots/assets/__init__.py": "d33e5b369c3a38c2c4f4326cf700d36f8d7e39f3a6bfc1afdfbf97a5efe884a3"
+  },
+  "environment": {
+    "python": "3.10.12 (main, Aug 31 2026, 10:18:17) [GCC 11.4.0]",
+    "platform": "Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+    "packages": {
+      "numpy": "1.21.5",
+      "scipy": "1.8.0",
+      "pybullet": "3.2.7",
+      "python-fcl": "0.7.0.8",
+      "matplotlib": "3.5.1",
+      "PyYAML": "5.4.1",
+      "tqdm": "4.57.0",
+      "rm4d": "0.1.0"
+    }
+  },
+  "fingerprint": "346dafdc181341a37b8aac7152a6c1d620985cbf877bbed5dd5ed159f64f8dad",
+  "geometry": [
+    {
+      "joint": "joint1",
+      "parent": "base_link",
+      "child": "Link1",
+      "xyz": "0 0 0.2405",
+      "rpy": "0 0 0",
+      "axis": "0 0 1"
+    },
+    {
+      "joint": "joint2",
+      "parent": "Link1",
+      "child": "Link2",
+      "xyz": "0 0 0",
+      "rpy": "1.5708 -1.5708 0",
+      "axis": "0 0 1"
+    },
+    {
+      "joint": "joint3",
+      "parent": "Link2",
+      "child": "Link3",
+      "xyz": "0.256 0 0",
+      "rpy": "0 0 1.5708",
+      "axis": "0 0 1"
+    },
+    {
+      "joint": "joint4",
+      "parent": "Link3",
+      "child": "Link4",
+      "xyz": "0 -0.21 0",
+      "rpy": "1.5708 0 0",
+      "axis": "0 0 1"
+    },
+    {
+      "joint": "joint5",
+      "parent": "Link4",
+      "child": "Link5",
+      "xyz": "0 0 0",
+      "rpy": "-1.5708 0 0",
+      "axis": "0 0 1"
+    },
+    {
+      "joint": "joint6",
+      "parent": "Link5",
+      "child": "Link6",
+      "xyz": "0 -0.144 0",
+      "rpy": "1.5708 0 0",
+      "axis": "0 0 1"
+    }
+  ],
+  "zero_axes_in_base": [
+    [
+      0.0,
+      0.0,
+      1.0
+    ],
+    [
+      3.6732051032495328e-06,
+      -0.9999999999932536,
+      1.349240164039145e-11
+    ],
+    [
+      3.6732051032495323e-06,
+      -0.9999999999932535,
+      1.3492401640391448e-11
+    ],
+    [
+      -7.346423698949673e-06,
+      3.6731916107890206e-06,
+      0.9999999999662686
+    ],
+    [
+      3.673205103249532e-06,
+      -0.9999999999932534,
+      1.349240164039145e-11
+    ],
+    [
+      -7.346423698949673e-06,
+      3.67319161078902e-06,
+      0.9999999999662686
+    ]
+  ],
+  "rm4d_assumptions": {
+    "conclusion": "requires_adjustment_approximate_only",
+    "base_axis_z_and_on_origin": true,
+    "wrist_axis_is_flange_z": true,
+    "joint1_span_rad": 6.2,
+    "joint1_full_turn": false,
+    "joint6_span_rad": 12.56,
+    "joint6_full_turn": true,
+    "collision_rotation_symmetry": "not assumed: triangle meshes/base are not certified axisymmetric",
+    "query": "Transform target into base frame; generic body tilt must be enumerated externally",
+    "changes": "No geometry or limits changed; checked bounds/acos/poles; no ground plane; Link6 origin FK"
+  },
+  "zero_pose": [
+    -3.5409697195766766e-06,
+    -4.776356110575779e-12,
+    0.8504999999887202,
+    -3.6732084764008428e-06,
+    1.8366025516177313e-06,
+    0.9999999999898807,
+    -1.8365958054339124e-06
+  ],
+  "position_outer_bound": {
+    "center": [
+      0.0,
+      0.0,
+      0.2405
+    ],
+    "radius": 0.61,
+    "wrist_center_radius": 0.46599999999999997,
+    "wrist_axial": 0.14399999999902852,
+    "wrist_lateral": 5.289415348759263e-07
+  }
+}

@@ -18,9 +18,10 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QDebug>
-#include <yaml-cpp/yaml.h>
 #include <cmath>
 #include <algorithm>
+#include <vector>
+#include <cstdlib>
 
 namespace rm65b_operator_panel {
 namespace {
@@ -90,13 +91,15 @@ OperatorPanel::OperatorPanel(QWidget* parent) : Panel(parent) {
   layout->addLayout(speed);
   limits_apply_ = new QPushButton("应用限速", this); limits_apply_->setObjectName("apply_limits"); layout->addWidget(limits_apply_);
   limits_label_ = new QLabel("限速：--", this); limits_label_->setWordWrap(true); layout->addWidget(limits_label_);
-  layout->addWidget(new QLabel("物体：实时视觉 /perception/object_pose_live", this));
-  task_execute_ = new QPushButton("执行抓放", this); task_execute_->setObjectName("execute_pick_place");
-  task_replan_ = new QPushButton("重新规划抓放", this); task_replan_->setObjectName("replan_pick_place");
-  auto* task_buttons = new QHBoxLayout;
-  task_buttons->addWidget(task_replan_); task_buttons->addWidget(task_execute_); layout->addLayout(task_buttons);
-  task_status_ = new QLabel("抓放规划：--", this); task_status_->setObjectName("pick_place_planning_status");
-  task_status_->setWordWrap(true); layout->addWidget(task_status_);
+  layout->addWidget(new QLabel("目标来自当前视觉观测或手动输入", this));
+  inspection_plan_ = new QPushButton("求取景位姿并移动", this);
+  inspection_plan_->setObjectName("inspection_plan_viewpoint");
+  inspection_align_ = new QPushButton("视觉对准", this);
+  inspection_align_->setObjectName("inspection_align_target");
+  auto* inspection_task_buttons = new QHBoxLayout;
+  inspection_task_buttons->addWidget(inspection_plan_);
+  inspection_task_buttons->addWidget(inspection_align_);
+  layout->addLayout(inspection_task_buttons);
   status_ = new QLabel("未连接", this); status_->setObjectName("operator_status"); status_->setWordWrap(true); layout->addWidget(status_);
   connect(pose_apply_, &QPushButton::clicked, this, [this] {
     if (!actual_) return;
@@ -115,28 +118,42 @@ OperatorPanel::OperatorPanel(QWidget* parent) : Panel(parent) {
   connect(limits_apply_, &QPushButton::clicked, this, &OperatorPanel::applyLimits);
   connect(tcp_limit_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { limits_dirty_ = true; invalidate(); });
   connect(requested_scale_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { limits_dirty_ = true; invalidate(); });
-  connect(task_replan_, &QPushButton::clicked, this, [this] {
-    if (!replan_client_ || !replan_client_->service_is_ready()) { notice("重新规划服务未就绪"); return; }
-    replan_pending_ = true;
-    task_replan_->setEnabled(false); task_execute_->setEnabled(false);
-    task_status_->setText("抓放规划：采集当前状态与目标");
-    replan_client_->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>(), [this](rclcpp::Client<std_srvs::srv::Trigger>::SharedFuture f) {
-      replan_pending_ = false;
-      try {
-        const auto r = f.get();
-        task_status_->setText(QString(r->success ? "抓放规划：就绪" : "抓放规划：失败 · ") +
-          (r->success ? QString() : QString::fromStdString(r->message)));
-        notice(r->success ? "新抓放规划已生成，等待执行" : QString::fromStdString(r->message));
-      } catch (const std::exception& e) { task_status_->setText(QString("抓放规划：服务异常 · ") + e.what()); }
-    });
+  connect(inspection_plan_, &QPushButton::clicked, this, [this] { callInspection("plan_best_pose"); });
+  connect(inspection_align_, &QPushButton::clicked, this, [this] { callInspection("align_to_target"); });
+  auto* deployed_controls = new QHBoxLayout;
+  movej_speed_ = spin(this, 1, 100, 0); movej_speed_->setValue(20); movej_speed_->setObjectName("deployed_movej_speed");
+  movej_speed_->setPrefix("MoveJ % ");
+  movej_send_ = new QPushButton("发送关节 MoveJ", this); movej_send_->setObjectName("deployed_send_movej");
+  stop_button_ = new QPushButton("停止", this); stop_button_->setObjectName("deployed_stop");
+  deployed_controls->addWidget(movej_speed_); deployed_controls->addWidget(movej_send_); deployed_controls->addWidget(stop_button_);
+  layout->addLayout(deployed_controls);
+  auto* inspection_controls = new QHBoxLayout;
+  measure_button_ = new QPushButton("测量目标", this); measure_button_->setObjectName("deployed_measure");
+  photo_button_ = new QPushButton("拍照并测偏差", this); photo_button_->setObjectName("deployed_photo");
+  inspection_controls->addWidget(measure_button_); inspection_controls->addWidget(photo_button_); layout->addLayout(inspection_controls);
+  driver_status_ = new QLabel(this); driver_status_->setObjectName("deployed_driver_feedback"); driver_status_->setWordWrap(true); layout->addWidget(driver_status_);
+  gripper_status_ = new QLabel(this); gripper_status_->setObjectName("deployed_gripper_feedback"); gripper_status_->setWordWrap(true); layout->addWidget(gripper_status_);
+  connect(movej_send_, &QPushButton::clicked, this, [this] {
+    if (!deployed_ || !actual_ || !freshJoints() || !goal_valid_) { notice("MoveJ：目标或实际反馈无效"); return; }
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& key : {"error", "enable"})
+      if (!driver_received_.count(key) || std::chrono::duration<double>(now-driver_received_[key]).count()>2) {
+        notice("MoveJ：驱动报警/使能反馈缺失或过期"); return;
+      }
+    if (driver_errors_.size()!=6 || driver_enabled_.size()!=6 ||
+        std::any_of(driver_errors_.begin(),driver_errors_.end(),[](auto e){return e!=0;}) ||
+        std::any_of(driver_enabled_.begin(),driver_enabled_.end(),[](bool e){return !e;})) {
+      notice("MoveJ：驱动未使能或存在报警"); return;
+    }
+    rm_ros_interfaces::msg::Movej msg; msg.dof=6; msg.speed=static_cast<uint8_t>(movej_speed_->value());
+    msg.block=false; msg.trajectory_connect=0;
+    const auto goal=display_->getQueryGoalState();
+    for (int i=1;i<=6;++i) msg.joint.push_back(goal->getVariablePosition("joint"+std::to_string(i)));
+    movej_pub_->publish(msg); notice("已发送 MoveJ；等待真实关节反馈，命令应答不表示到位");
   });
-  connect(task_execute_, &QPushButton::clicked, this, [this] {
-    if (!task_client_ || !task_client_->service_is_ready()) { notice("Pick & Place 服务未就绪"); return; }
-    task_request_pending_ = true; task_execute_->setEnabled(false);
-    task_client_->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>(), [this](rclcpp::Client<std_srvs::srv::Trigger>::SharedFuture f) {
-      task_request_pending_ = false; const auto r = f.get(); notice(QString(r->success ? "任务已接受：" : "任务拒绝：") + QString::fromStdString(r->message));
-    });
-  });
+  connect(stop_button_, &QPushButton::clicked, this, [this] { if (stop_pub_) { stop_pub_->publish(std_msgs::msg::Empty()); notice("已发布运动停止请求；请查看实际反馈"); } });
+  connect(measure_button_, &QPushButton::clicked, this, [this] { callInspection("measure"); });
+  connect(photo_button_, &QPushButton::clicked, this, [this] { callInspection("snap_measure"); });
   connect(&timer_, &QTimer::timeout, this, &OperatorPanel::tick);
 }
 OperatorPanel::~OperatorPanel() { timer_.stop(); if (node_) executor_.remove_node(node_); }
@@ -144,6 +161,26 @@ void OperatorPanel::onInitialize() {
   auto raw = getDisplayContext()->getRosNodeAbstraction().lock()->get_raw_node();
   const bool sim = raw->has_parameter("use_sim_time") && raw->get_parameter("use_sim_time").as_bool();
   node_ = std::make_shared<rclcpp::Node>("rm65b_operator_panel", rclcpp::NodeOptions().parameter_overrides({rclcpp::Parameter("use_sim_time", sim)}));
+  const char* profile_env = std::getenv("RM65B_INTERFACE_PROFILE");
+  const bool profile_param = raw->has_parameter("interface_profile") &&
+      raw->get_parameter("interface_profile").as_string() == "deployed";
+  deployed_ = profile_param || (profile_env && std::string(profile_env) == "deployed");
+  if (deployed_) movej_speed_->setValue(1);
+  RCLCPP_INFO(node_->get_logger(), "RViz interface profile: %s", deployed_ ? "deployed" : "simulation");
+  const std::vector<QWidget*> deployed_widgets{movej_speed_, movej_send_, stop_button_, measure_button_, photo_button_, driver_status_, gripper_status_, inspection_plan_, inspection_align_};
+  for (auto* w : deployed_widgets) w->setVisible(deployed_);
+  if (deployed_) {
+    poses_->setVerticalHeaderLabels({"Link6 FK", "目标 Link6", "扩展目标/基座", "扩展目标/Link6", "Link6 编辑"});
+    movej_pub_=node_->create_publisher<rm_ros_interfaces::msg::Movej>("/rm_driver/movej_cmd",10);
+    stop_pub_=node_->create_publisher<std_msgs::msg::Empty>("/rm_driver/move_stop_cmd",10);
+    driver_pose_sub_=node_->create_subscription<geometry_msgs::msg::Pose>("/rm_driver/udp_arm_position",10,[this](geometry_msgs::msg::Pose::ConstSharedPtr m){driver_pose_=*m;driver_received_["pose"]=std::chrono::steady_clock::now();});
+    speed_sub_=node_->create_subscription<rm_ros_interfaces::msg::Jointspeed>("/rm_driver/udp_joint_speed",10,[this](rm_ros_interfaces::msg::Jointspeed::ConstSharedPtr m){driver_speeds_.assign(m->joint_speed.begin(),m->joint_speed.end());driver_received_["speed"]=std::chrono::steady_clock::now();});
+    error_sub_=node_->create_subscription<rm_ros_interfaces::msg::Jointerrorcode>("/rm_driver/udp_joint_error_code",10,[this](rm_ros_interfaces::msg::Jointerrorcode::ConstSharedPtr m){driver_errors_.assign(m->joint_error.begin(),m->joint_error.end());driver_received_["error"]=std::chrono::steady_clock::now();});
+    enable_sub_=node_->create_subscription<rm_ros_interfaces::msg::Jointenflag>("/rm_driver/udp_joint_en_flag",10,[this](rm_ros_interfaces::msg::Jointenflag::ConstSharedPtr m){driver_enabled_.clear();for(auto e:m->joint_en_flag)driver_enabled_.push_back(e!=0);driver_received_["enable"]=std::chrono::steady_clock::now();});
+    movej_result_sub_=node_->create_subscription<std_msgs::msg::Bool>("/rm_driver/movej_result",10,[this](std_msgs::msg::Bool::ConstSharedPtr m){notice(m->data?"MoveJ 命令已接受（不代表到位）":"MoveJ 命令拒绝/失败");});
+    gripper_status_sub_=node_->create_subscription<std_msgs::msg::String>("/ctag2f120/feedback",10,[this](std_msgs::msg::String::ConstSharedPtr m){gripper_status_->setText("CTAG："+QString::fromStdString(m->data));driver_received_["gripper"]=std::chrono::steady_clock::now();});
+    for(const auto& name:{"measure","snap_measure","plan_best_pose","align_to_target"}) inspection_clients_[name]=node_->create_client<std_srvs::srv::Trigger>(std::string("/inspection/vision/")+name);
+  }
   executor_.add_node(node_);
   tf_ = std::make_unique<tf2_ros::Buffer>(node_->get_clock());
   listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_, node_, false);
@@ -160,24 +197,25 @@ void OperatorPanel::onInitialize() {
     last_joints_ = *p; joints_received_ = std::chrono::steady_clock::now(); received_joints_ = true;
   });
   input_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(std::string(PREFIX) + "set_goal_pose", 10, [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr p) { applyPose(*p); });
-  live_object_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>("/perception/object_pose_live", rclcpp::SensorDataQoS(), [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr p) { receiveObject(*p); });
+  goal_joints_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(std::string(PREFIX) + "set_goal_joints", 10, [this](sensor_msgs::msg::JointState::ConstSharedPtr p) {
+    if (!initialized_ || !freshJoints()) { notice("等待有效关节反馈"); return; }
+    try {
+      if (p->name.size() != p->position.size()) throw std::runtime_error("关节名称与角度数量不一致");
+      moveit::core::RobotState candidate(*actual_);
+      for (size_t i = 0; i < p->name.size(); ++i) {
+        if (std::find(variables_.begin(), variables_.end(), p->name[i]) == variables_.end() || !std::isfinite(p->position[i]))
+          throw std::runtime_error("关节目标包含未知名称或非有限角度");
+        candidate.setVariablePosition(p->name[i], p->position[i]);
+      }
+      candidate.update();
+      if (!candidate.satisfiesBounds(group_)) throw std::runtime_error("关节目标超出模型限位");
+      if (display_->getPlanningSceneRO()->isStateColliding(candidate, group_name_)) throw std::runtime_error("关节目标与当前规划场景碰撞");
+      display_->setQueryGoalState(candidate); syncGoal(); notice("关节目标已更新；请在原生 MoveIt 面板中 Plan");
+    } catch (const std::exception& e) { invalidate(); notice(QString("关节目标拒绝：") + e.what()); }
+  });
+  live_object_sub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>("/inspection/adapter/target_pose", rclcpp::SensorDataQoS(), [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr p) { receiveObject(*p); });
   // Per-frame target_visible is diagnostic. Expire the last actual observation
   // after the bounded hold below instead of clearing on an individual miss.
-  replan_client_ = node_->create_client<std_srvs::srv::Trigger>("/pick_place/replan");
-  planner_client_ = node_->create_client<std_srvs::srv::Trigger>("/pick_place/plan");
-  planning_status_sub_ = node_->create_subscription<std_msgs::msg::String>("/pick_place/planning_status", qos,
-    [this](std_msgs::msg::String::ConstSharedPtr message) {
-      try {
-        const auto report = YAML::Load(message->data);
-        const auto state = report["state"].as<std::string>();
-        const auto detail = report["detail"].as<std::string>();
-        mtc_planning_ = state == "waiting" || state == "planning";
-        const QString label = state == "ready" ? "就绪" : state == "failed" ? "失败" : state == "planning" ? "规划中" : "等待输入";
-        mtc_status_text_ = "抓放规划：" + label + (state == "failed" ? " · " + QString::fromStdString(detail) : QString());
-        task_status_->setText(mtc_status_text_);
-      } catch (const YAML::Exception&) { /* Ignore malformed diagnostics. */ }
-    });
-  task_client_ = node_->create_client<std_srvs::srv::Trigger>("/pick_place/execute");
   QTimer::singleShot(0, this, [this] {
     auto* dock = qobject_cast<QDockWidget*>(parentWidget());
     auto* window = dock ? qobject_cast<QMainWindow*>(dock->parentWidget()) : nullptr;
@@ -232,8 +270,16 @@ bool OperatorPanel::bindDisplay() {
 void OperatorPanel::initializeModel() {
   model_ = display_->getRobotModel(); group_name_ = display_->getCurrentPlanningGroup();
   group_ = model_->getJointModelGroup(group_name_);
-  if (!group_ || group_name_ != "rm65_arm" || !model_->hasLinkModel(base_)) { notice("面板需要 rm65_arm 规划组与 base_link"); return; }
-  tcp_ = model_->hasLinkModel("ctm2f110_tool0") ? "ctm2f110_tool0" : "Link6";
+  if (!group_ || (group_name_ != "rm65_arm" && group_name_ != "rm_group") || !model_->hasLinkModel(base_)) { notice("面板需要 rm65_arm/rm_group 规划组与 base_link"); return; }
+  tcp_ = "Link6";
+  if (deployed_) {
+    const char* configured_tip = std::getenv("RM65B_DEPLOYED_TIP");
+    if (configured_tip && *configured_tip) {
+      if (!model_->hasLinkModel(configured_tip)) { notice("部署末端坐标系不在机器人模型中"); return; }
+      tcp_ = configured_tip;
+      poses_->setVerticalHeaderLabels({QString::fromStdString(tcp_) + " FK", "目标末端", "扩展目标/基座", "扩展目标/末端", "末端编辑"});
+    }
+  }
   actual_ = std::make_unique<moveit::core::RobotState>(model_); actual_->setToDefaultValues(); actual_->update();
   variables_ = group_->getVariableNames(); joints_->setRowCount(static_cast<int>(variables_.size()));
   limits_supported_ = true;
@@ -279,10 +325,13 @@ void OperatorPanel::guardNativeControls() {
 bool OperatorPanel::eventFilter(QObject* obj, QEvent* event) {
   if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::KeyPress) {
     if (obj == execute_ || obj == plan_ || obj == plan_execute_) {
-      if (replan_pending_ && (obj == execute_ || obj == plan_execute_)) { notice("抓放重新规划中"); return true; }
       if (!initialized_ || !freshJoints() || !goal_valid_ || limits_dirty_ || !limits_supported_ ||
           display_->getCurrentPlanningGroup() != group_name_ || (obj == execute_ && !plan_valid_)) {
         notice("未就绪或计划已过期"); return true;
+      }
+      if (obj == plan_ || obj == plan_execute_) {
+        display_->setQueryStartState(*actual_);
+        plan_valid_ = false;
       }
     }
   }
@@ -402,18 +451,48 @@ void OperatorPanel::notice(const QString& message) {
   status_->setText(message);
   if (status_pub_) { std_msgs::msg::String msg; msg.data = message.toStdString(); status_pub_->publish(msg); }
 }
+void OperatorPanel::callInspection(const std::string& name) {
+  auto client = inspection_clients_.find(name);
+  if (inspection_pending_ || client == inspection_clients_.end() || !client->second->service_is_ready()) {
+    notice("巡检服务未就绪或正在处理");
+    return;
+  }
+  inspection_pending_ = true;
+  notice(QString::fromStdString("巡检服务：" + name));
+  client->second->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>(),
+      [this](rclcpp::Client<std_srvs::srv::Trigger>::SharedFuture future) {
+        inspection_pending_ = false;
+        try {
+          const auto result = future.get();
+          notice(QString(result->success ? "巡检返回成功：" : "巡检返回失败：") +
+                 QString::fromStdString(result->message));
+        } catch (const std::exception& error) {
+          notice(QString("巡检服务异常：") + error.what());
+        }
+      });
+}
+void OperatorPanel::updateDriverStatus() {
+  const auto now=std::chrono::steady_clock::now();
+  auto fresh=[&](const std::string& key){return driver_received_.count(key) && std::chrono::duration<double>(now-driver_received_[key]).count()<=2.;};
+  QString text="驱动反馈（接收时效；Pose 无源时间/frame）：";
+  if(fresh("pose")) text+=QString("TCP[%1,%2,%3]m ").arg(driver_pose_.position.x,0,'f',4).arg(driver_pose_.position.y,0,'f',4).arg(driver_pose_.position.z,0,'f',4);
+  else text+="TCP过期/缺失 ";
+  if(fresh("speed")) { text+="速度°/s["; for(auto v:driver_speeds_)text+=QString::number(v,'f',2)+" "; text+="] "; } else text+="速度过期/缺失 ";
+  if(fresh("error")) { text+="错误["; for(auto e:driver_errors_)text+=QString::number(e)+" ";text+="] "; } else text+="错误过期/缺失 ";
+  if(fresh("enable")) { text+="使能[";for(bool e:driver_enabled_)text+=e?"1 ":"0 ";text+="]"; } else text+="使能过期/缺失";
+  driver_status_->setText(text);
+  if(!fresh("gripper")) gripper_status_->setText("CTAG：反馈过期/未启动可选适配器（不以目标值补位）");
+}
 void OperatorPanel::tick() {
   executor_.spin_some(std::chrono::milliseconds(2));
-  const bool planner_ready = planner_client_ && planner_client_->service_is_ready();
-  const bool replan_ready = replan_client_ && replan_client_->service_is_ready();
-  const bool execute_ready = task_client_ && task_client_->service_is_ready();
-  const bool request_pending = replan_pending_ || task_request_pending_;
-  task_replan_->setEnabled(!request_pending && !mtc_planning_ && planner_ready && replan_ready);
-  task_execute_->setEnabled(!request_pending && !mtc_planning_ && planner_ready && execute_ready);
-  if (!request_pending) {
-    if (!replan_ready && !execute_ready) task_status_->setText("抓放：执行服务未启动（基础场景无此服务）");
-    else if (!planner_ready) task_status_->setText("抓放：MTC 规划服务未启动，请检查启动日志");
-    else task_status_->setText(mtc_status_text_);
+  if (deployed_) {
+    updateDriverStatus();
+    const bool can_call=!inspection_pending_;
+    inspection_plan_->setEnabled(can_call && inspection_clients_["plan_best_pose"]->service_is_ready());
+    inspection_align_->setEnabled(can_call && inspection_clients_["align_to_target"]->service_is_ready());
+    measure_button_->setEnabled(can_call && inspection_clients_["measure"]->service_is_ready());
+    photo_button_->setEnabled(can_call && inspection_clients_["snap_measure"]->service_is_ready());
+    movej_send_->setEnabled(!inspection_pending_ && freshJoints() && goal_valid_);
   }
   if (++ticks_ % 2) return;
   if (!bindDisplay()) return;

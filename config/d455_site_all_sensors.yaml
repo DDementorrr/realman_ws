@@ -1,0 +1,15 @@
+/camera:
+  ros__parameters:
+    camera_name: camera
+    serial_no: _313522302736
+    enable_color: true
+    enable_depth: true
+    enable_infra1: true
+    enable_infra2: true
+    enable_gyro: true
+    enable_accel: true
+    rgb_camera.color_profile: 640x480x15
+    depth_module.depth_profile: 640x480x15
+    align_depth.enable: true
+    enable_sync: true
+    depth_module.infra_profile: 640x480x15

@@ -25,7 +25,7 @@
     "CMakeLists.txt": "c8108509f922e562ea554b32f1cf1f25c632c0299e299342af4f5d6dc9cd3bcc",
     "config/controller_dh_20261111.json": "e47abbfaa6b5e1663242a74da4cee6ed90f5ed2db57c5d3564d652a748aa1cb4",
     "config/controller_model.yaml": "1f0e1e7f094c1edbd0a1b53fb29d6d5ae77ebf3bd20d5d3cedab913c7d2861d6",
-    "config/d455_deployed_calibration.yaml": "e1e8ae5081dc3b1e480cd4193dd61deb9e37a9174e2e83580bff25b31e122c1f",
+    "config/d455_deployed_calibration.yaml": "9a58abbb75ca82c49ee3ac31f3aa9eb8600597f0cbfb46cbe84a8df6c463fc8d",
     "config/d455_device_frames.yaml": "319e1cb49a360e6c3a45966a0234c5669f40082d2abc25a934b73137b2885d43",
     "config/d455_sim_sensor.yaml": "dd6bde6be47d5de0889d9007c21464b17f6455dcf6a0a008f36244baa5a65d8e",
     "config/rm65b.srdf": "c3813a4413fc4068029a6ed971518b8b3651799b3be253f08d8eaae7e6e32d81",

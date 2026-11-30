@@ -8,6 +8,11 @@
 #include <visualization_msgs/msg/interactive_marker_feedback.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/empty.hpp>
+#include <rm_ros_interfaces/msg/movej.hpp>
+#include <rm_ros_interfaces/msg/jointspeed.hpp>
+#include <rm_ros_interfaces/msg/jointerrorcode.hpp>
+#include <rm_ros_interfaces/msg/jointenflag.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
@@ -45,29 +50,46 @@ private:
   void displayPose(int row, const Eigen::Isometry3d&);
   void publishLimits();
   void guardNativeControls();
+  void callInspection(const std::string& name);
+  void updateDriverStatus();
   rclcpp::Node::SharedPtr node_;
   rclcpp::executors::SingleThreadedExecutor executor_;
   std::unique_ptr<tf2_ros::Buffer> tf_;
   std::unique_ptr<tf2_ros::TransformListener> listener_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joints_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr input_sub_, live_object_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr goal_joints_sub_;
   rclcpp::Subscription<visualization_msgs::msg::InteractiveMarkerFeedback>::SharedPtr marker_sub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr current_pub_, goal_pub_, requested_pub_, object_base_pub_, object_tcp_pub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr goal_joints_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_, limits_pub_;
-  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr task_client_, replan_client_, planner_client_;
-  QString mtc_status_text_ = "抓放规划：--";
-  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr planning_status_sub_;
-  bool replan_pending_ = false, task_request_pending_ = false, mtc_planning_ = false;
+  rclcpp::Publisher<rm_ros_interfaces::msg::Movej>::SharedPtr movej_pub_;
+  rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr stop_pub_;
+  rclcpp::Subscription<geometry_msgs::msg::Pose>::SharedPtr driver_pose_sub_;
+  rclcpp::Subscription<rm_ros_interfaces::msg::Jointspeed>::SharedPtr speed_sub_;
+  rclcpp::Subscription<rm_ros_interfaces::msg::Jointerrorcode>::SharedPtr error_sub_;
+  rclcpp::Subscription<rm_ros_interfaces::msg::Jointenflag>::SharedPtr enable_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr movej_result_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr gripper_status_sub_;
+  std::map<std::string, rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr> inspection_clients_;
+  std::vector<double> driver_speeds_;
+  std::vector<uint16_t> driver_errors_;
+  std::vector<bool> driver_enabled_;
+  geometry_msgs::msg::Pose driver_pose_;
+  std::map<std::string, std::chrono::steady_clock::time_point> driver_received_;
+  bool deployed_ = false, inspection_pending_ = false;
+  QLabel *driver_status_, *gripper_status_;
+  QPushButton *movej_send_, *stop_button_, *measure_button_, *photo_button_;
+  QDoubleSpinBox* movej_speed_;
   QPointer<moveit_rviz_plugin::MotionPlanningDisplay> display_;
   QPointer<moveit_rviz_plugin::MotionPlanningFrame> native_;
   QPointer<QDoubleSpinBox> native_scale_;
   QPointer<QPushButton> execute_, plan_, plan_execute_;
   QTimer timer_;
   QTableWidget *poses_, *joints_;
-  QLabel *status_, *connection_, *limits_label_, *task_status_;
+  QLabel *status_, *connection_, *limits_label_;
   QDoubleSpinBox *tcp_limit_, *requested_scale_;
-  QPushButton *pose_apply_, *joint_apply_, *limits_apply_, *task_execute_, *task_replan_;
+  QPushButton *pose_apply_, *joint_apply_, *limits_apply_, *inspection_plan_, *inspection_align_;
   std::vector<QDoubleSpinBox*> pose_edits_, joint_edits_, limit_edits_;
   std::vector<std::string> variables_;
   std::vector<double> vmax_, radii_, last_goal_;

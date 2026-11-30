@@ -1,0 +1,18 @@
+{
+  "empty": {
+    "summary.json": "4c1fb718708dec94623f91f37f364cd06d5b9b2dc1850942478e73e15e563c62",
+    "per_trial.csv": "2052ade6f728a8e9f02bd7dc205ccab8fa2020a116748d7896e178423f2adc74",
+    "cases.json": "cf504290e9f8ba5354c00ddee68135ac2bd3b8db4bc0918d168e3473af8230b3",
+    "scoring_witnesses.json": "8647dadeefd79ebedab2fe0fa62dd33faf92e74dd4e78e203e60582490a2eaa3",
+    "records.json": "501ae48a0b57a7adc92ee373779fd66380ccfbc177db9c2e0ed76e4fa78361e1",
+    "trajectories.json": "355a253a5773b6a1663a3a26ec1348cb09ec1f83ee1614e1060f79d0497faacf"
+  },
+  "box": {
+    "summary.json": "24c285af1986bdc5121ef413eccae00b2882646a519d50d3345b089217a9d43d",
+    "per_trial.csv": "6750c225ea1162e60cc9e7757284fa84437e3dbdea9622faa3a7083ba4be84c6",
+    "cases.json": "5a605be0543d291d48f726005bed25e641cd0373dad82582606533bf9a42db26",
+    "scoring_witnesses.json": "c34569e2d1a7afe8c4da199447327debb0d3000b442bc1148b76f4a01db55d91",
+    "records.json": "494d7b0e8e053ced1395fce03d27067639e9cb0af9f5a00ddbe6fdd6025266fe",
+    "trajectories.json": "49f5bbb2d4600a8f4a3acf4e783dba75a9ef0bc2bb92b5b8bd24e955e65f32e0"
+  }
+}

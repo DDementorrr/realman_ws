@@ -1,0 +1,29 @@
+# 2026-11-13 现场实机参数
+# 手眼标定：Link6 Z正向 30mm（现场复核，替代历史64.755mm）
+# 速度策略：控制器限幅 J1J2=180°/s J3-J6=225°/s，最大15%，安全5%
+
+site_validation:
+  date: "2026-11-13"
+  hand_eye_calibration:
+    verified: true
+    link6_to_camera_z: 0.030  # m, 正向（朝Link6 +Z）
+    note: "现场复核，替代历史64.755mm外参"
+  
+controller_limits:
+  joint_velocity_deg_s:
+    j1_j2: 180.0
+    j3_j6: 225.0
+  max_speed_percent: 15
+  safe_speed_percent: 5
+  note: "控制器默认限幅，不使用CANFD透传"
+
+motion_strategy:
+  initial_validation_speed: 5  # 安全速度百分比
+  production_speed: 15  # 最大速度百分比，流程验证后使用
+  collision_safety_margin_deg: 5.0  # 关节限位安全余量
+  note: "优先安全速度，碰撞检查预留5°余量"
+
+execution_mode:
+  visualization_first: true  # 先可视化全流程路径
+  user_approval_required: true  # 需用户明确允许
+  use_canfd: false  # 暂不使用CANFD

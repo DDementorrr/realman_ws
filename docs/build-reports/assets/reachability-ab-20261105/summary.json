@@ -1,0 +1,115 @@
+{
+  "scope": "bare arm empty-scene simulation; historical inspection flange targets, not visual task replay",
+  "budget_seconds": 2.0,
+  "max_external_ik_calls": 6,
+  "ik_timeout_s": 0.05,
+  "position_tolerance_m": 0.001,
+  "orientation_tolerance_rad": 0.008726646259971648,
+  "collision_audit": "all 15 nonadjacent triangle mesh pairs, interpolation max joint increment 0.02 rad; discrete check, not CCD",
+  "map_load_seconds": 4.443243187000917,
+  "ros_domain_id": "86",
+  "scaling": 0.3,
+  "native_internal_ik_count": "not instrumented; unknown",
+  "summaries": {
+    "planning": {
+      "native_pose": {
+        "trials": 18,
+        "endpoint_pass": 18,
+        "path_pass": 18,
+        "execution_pass": 0,
+        "solve_p50_ms": 58.671110000432236,
+        "solve_p95_ms": 129.63894195045214,
+        "total_p50_ms": 58.671110000432236,
+        "total_p95_ms": 129.63894195045214,
+        "mean_ik_calls": null,
+        "mean_candidates": 0.0
+      },
+      "current_seed_kdl": {
+        "trials": 18,
+        "endpoint_pass": 18,
+        "path_pass": 18,
+        "execution_pass": 0,
+        "solve_p50_ms": 27.905644500606286,
+        "solve_p95_ms": 30.800244000420204,
+        "total_p50_ms": 27.905644500606286,
+        "total_p95_ms": 30.800244000420204,
+        "mean_ik_calls": 1.0,
+        "mean_candidates": 0.0
+      },
+      "ordinary_prior_kdl": {
+        "trials": 18,
+        "endpoint_pass": 18,
+        "path_pass": 18,
+        "execution_pass": 0,
+        "solve_p50_ms": 53.99491099979059,
+        "solve_p95_ms": 77.93798544935271,
+        "total_p50_ms": 53.99491099979059,
+        "total_p95_ms": 77.93798544935271,
+        "mean_ik_calls": 1.1111111111111112,
+        "mean_candidates": 2.0
+      },
+      "rm4d_prior_kdl": {
+        "trials": 18,
+        "endpoint_pass": 18,
+        "path_pass": 18,
+        "execution_pass": 0,
+        "solve_p50_ms": 39.1774465006165,
+        "solve_p95_ms": 53.91651110012389,
+        "total_p50_ms": 39.1774465006165,
+        "total_p95_ms": 53.91651110012389,
+        "mean_ik_calls": 1.0,
+        "mean_candidates": 4.0
+      }
+    },
+    "simulation_execution": {
+      "native_pose": {
+        "trials": 2,
+        "endpoint_pass": 2,
+        "path_pass": 2,
+        "execution_pass": 2,
+        "solve_p50_ms": 58.38214799950947,
+        "solve_p95_ms": 69.50914229910268,
+        "total_p50_ms": 5841.567540999677,
+        "total_p95_ms": 7225.991711199094,
+        "mean_ik_calls": null,
+        "mean_candidates": 0.0
+      },
+      "current_seed_kdl": {
+        "trials": 2,
+        "endpoint_pass": 2,
+        "path_pass": 2,
+        "execution_pass": 2,
+        "solve_p50_ms": 27.624505999483517,
+        "solve_p95_ms": 27.92256889915734,
+        "total_p50_ms": 3083.3605909983817,
+        "total_p95_ms": 3173.3689132978725,
+        "mean_ik_calls": 1.0,
+        "mean_candidates": 0.0
+      },
+      "ordinary_prior_kdl": {
+        "trials": 2,
+        "endpoint_pass": 2,
+        "path_pass": 2,
+        "execution_pass": 2,
+        "solve_p50_ms": 51.827440000124625,
+        "solve_p95_ms": 54.57111609921412,
+        "total_p50_ms": 5731.631428500805,
+        "total_p95_ms": 6297.2036959502475,
+        "mean_ik_calls": 1.0,
+        "mean_candidates": 2.0
+      },
+      "rm4d_prior_kdl": {
+        "trials": 2,
+        "endpoint_pass": 2,
+        "path_pass": 2,
+        "execution_pass": 2,
+        "solve_p50_ms": 44.02906850009458,
+        "solve_p95_ms": 48.49085765054042,
+        "total_p50_ms": 4625.155170499966,
+        "total_p95_ms": 5192.8831917503885,
+        "mean_ik_calls": 1.0,
+        "mean_candidates": 4.0
+      }
+    }
+  }
+}

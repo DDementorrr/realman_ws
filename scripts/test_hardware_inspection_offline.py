@@ -12,17 +12,20 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import rclpy
 from rclpy.parameter import Parameter
-from inspection_pkg.hardware_auto_inspection_v2 import HardwareAutoInspectionV2, state, digest
+from inspection_pkg.hardware_auto_inspection_v2 import HardwareAutoInspectionV2, planning_defaults
 from inspection_pkg.inspection_safety import NAMES
 from inspection_pkg.align_node import AlignNode
-from moveit_msgs.srv import GetStateValidity
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output',type=Path,required=True);p.add_argument('--candidates',type=Path);args=p.parse_args()
 if os.environ.get('ROS_DOMAIN_ID')!='87': raise SystemExit('offline test requires domain 87')
 args.output.mkdir(parents=True,exist_ok=False)
 rclpy.init(args=[])
-app=HardwareAutoInspectionV2(SimpleNamespace(output=args.output,speed_percent=5))
+defaults = planning_defaults()
+app = HardwareAutoInspectionV2(SimpleNamespace(
+    output=args.output, speed_percent=5, planner_id=defaults['planner_id'],
+    planning_time=defaults.get('planning_time_s', 2.),
+))
 report={'scope':'offline real MoveIt services, no driver or motion publishers'}
 try:
     app.spin(1)

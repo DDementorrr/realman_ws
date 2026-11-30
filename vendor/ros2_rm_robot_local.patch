@@ -1,0 +1,244 @@
+From 21febd0993878b906e2ef93f59de080b8b1b2924 Mon Sep 17 00:00:00 2001
+From: gzsys <gzsys@railway.local>
+Date: Wed, 16 Sep 2026 15:28:30 +0800
+Subject: [PATCH] =?UTF-8?q?=E6=9C=AC=E5=9C=B0=E5=AE=9A=E5=88=B6=E8=A1=A5?=
+ =?UTF-8?q?=E4=B8=81=EF=BC=88=E6=9C=AC=E9=A1=B9=E7=9B=AE=EF=BC=89=EF=BC=9A?=
+ =?UTF-8?q?rm=5Fdriver=20MoveJ=20=E5=9B=9E=E8=B0=83=E6=8C=89=20dof=20?=
+ =?UTF-8?q?=E6=A0=A1=E9=AA=8C=20+=2065=20=E9=85=8D=E7=BD=AE/URDF=20?=
+ =?UTF-8?q?=E9=80=82=E9=85=8D=20+=20gazebo=20demo=20=E4=BF=AE=E6=AD=A3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+基于上游 v1.7.0 (c941b56, humble 分支) 的本地改动，用于 RM65-BI 3 代控制器：
+- rm_driver.cpp: MoveJ 回调增加 dof/关节数校验，speed 透传
+- rm_65_config.yaml / gazebo_65_description.urdf.xacro: 65 机型配置
+- gz_demo_common.py: gazebo 演示修正
+---
+ rm_driver/config/rm_65_config.yaml            |  2 +-
+ rm_driver/include/rm_driver/rm_driver.h       | 10 +++
+ rm_driver/src/rm_driver.cpp                   | 83 +++++++++++++++++++
+ .../config/gazebo_65_description.urdf.xacro   | 44 ++++++++++
+ rm_gazebo/launch/gz_demo_common.py            |  2 +-
+ 5 files changed, 139 insertions(+), 2 deletions(-)
+
+diff --git a/rm_driver/config/rm_65_config.yaml b/rm_driver/config/rm_65_config.yaml
+index 509a19b..9080a5a 100755
+--- a/rm_driver/config/rm_65_config.yaml
++++ b/rm_driver/config/rm_65_config.yaml
+@@ -7,7 +7,7 @@ rm_driver:
+     arm_type: "RM_65"             #机械臂型号设置       
+     arm_dof: 6                    #机械臂自由度设置
+ 
+-    udp_ip: "192.168.1.10"        #设置udp主动上报IP
++    udp_ip: "192.168.1.100"        #设置udp主动上报IP
+     udp_cycle: 5                  #udp主动上报周期，需要是5的倍数。
+     udp_port: 8089                #设置udp主动上报端口
+     udp_force_coordinate: 0       #设置系统受力时六维力的基准坐标，0为传感器坐标系 1为当前工作坐标系 2为当前工具坐标系
+diff --git a/rm_driver/include/rm_driver/rm_driver.h b/rm_driver/include/rm_driver/rm_driver.h
+index 62b35ff..99b7631 100644
+--- a/rm_driver/include/rm_driver/rm_driver.h
++++ b/rm_driver/include/rm_driver/rm_driver.h
+@@ -86,6 +86,7 @@
+ #include "rm_ros_interfaces/msg/rmerr.hpp"
+ #include <std_msgs/msg/u_int32.hpp>
+ #include <std_msgs/msg/int32.hpp>
++#include <std_msgs/msg/int8.hpp>
+ #include <std_msgs/msg/empty.hpp>
+ #include <std_msgs/msg/bool.hpp>
+ #include <std_msgs/msg/u_int16.hpp>
+@@ -305,6 +306,8 @@ public:
+     void Arm_MoveJ_P_Callback(rm_ros_interfaces::msg::Movejp::SharedPtr msg);                               //位姿运动控制
+     void Arm_Move_Stop_Callback(const std_msgs::msg::Empty::SharedPtr msg);                                 //轨迹急停控制
+     void Arm_Emergency_Stop_Callback(const rm_ros_interfaces::msg::Stop::SharedPtr msg);                    //设置机械臂急停状态
++    void Arm_Set_Power_Callback(const std_msgs::msg::Int8::SharedPtr msg);                                  //【inspection定制】设置机械臂上下电: 1上电 0断电
++    void Arm_Set_Joint_En_Callback(const std_msgs::msg::Int8::SharedPtr msg);                               //【inspection定制】设置关节使能: 1上使能 0掉使能(全部关节)
+     void Pause_Callback(const std_msgs::msg::Empty::SharedPtr msg);                                         //轨迹暂停控制
+     void Set_Arm_Continue_Callback(const std_msgs::msg::Empty::SharedPtr msg);                              //轨迹暂停后恢复运动
+     /**************************************************************************/
+@@ -481,6 +484,13 @@ private:
+     rclcpp::Subscription<rm_ros_interfaces::msg::Stop>::SharedPtr Arm_Emergency_Stop_Cmd;
+     /********************************************************end******************************************************/
+ 
++    /*********************************【inspection定制】机械臂上下电与关节使能*************************************/
++    rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr Arm_Power_Cmd_Result;
++    rclcpp::Subscription<std_msgs::msg::Int8>::SharedPtr Arm_Power_Cmd;
++    rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr Arm_Joint_En_Cmd_Result;
++    rclcpp::Subscription<std_msgs::msg::Int8>::SharedPtr Arm_Joint_En_Cmd;
++    /********************************************************end******************************************************/
++
+     /*******************************************************关节示教***************************************************/
+     /****************************************关节示教结果发布器*************************************/
+     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr Set_Joint_Teach_Cmd_Result;
+diff --git a/rm_driver/src/rm_driver.cpp b/rm_driver/src/rm_driver.cpp
+index 61ece11..3048f16 100755
+--- a/rm_driver/src/rm_driver.cpp
++++ b/rm_driver/src/rm_driver.cpp
+@@ -633,6 +633,80 @@ void RmArm::Arm_Emergency_Stop_Callback(const rm_ros_interfaces::msg::Stop::Shar
+     }
+ }
+ 
++/*****************************************************************【inspection定制】机械臂上下电与关节使能*********************************************************************/
++void RmArm::Arm_Set_Power_Callback(const std_msgs::msg::Int8::SharedPtr msg)
++{
++    // 约定: data=1 上电, data=0 断电；其它值忽略并回失败。
++    std_msgs::msg::Bool power_result;
++    int power = msg->data;
++    if (power != 0 && power != 1)
++    {
++        power_result.data = false;
++        this->Arm_Power_Cmd_Result->publish(power_result);
++        RCLCPP_ERROR(this->get_logger(), "Set arm power rejected: invalid value %d (only 0 or 1).", power);
++        return;
++    }
++    if (robot_handle == nullptr)
++    {
++        power_result.data = false;
++        this->Arm_Power_Cmd_Result->publish(power_result);
++        RCLCPP_ERROR(this->get_logger(), "Set arm power failed: robot_handle is null (driver not connected).");
++        return;
++    }
++    int32_t res = Rm_Api.rm_set_arm_power(robot_handle, power);
++    power_result.data = (res == 0);
++    this->Arm_Power_Cmd_Result->publish(power_result);
++    if (res != 0)
++    {
++        RCLCPP_ERROR(this->get_logger(), "Set arm power(%d) error code is %d", power, res);
++    }
++    else
++    {
++        RCLCPP_INFO(this->get_logger(), "Set arm power(%d) ok", power);
++    }
++}
++
++void RmArm::Arm_Set_Joint_En_Callback(const std_msgs::msg::Int8::SharedPtr msg)
++{
++    // 约定: data=1 全部关节上使能, data=0 全部关节掉使能；其它值忽略并回失败。
++    std_msgs::msg::Bool en_result;
++    int en = msg->data;
++    if (en != 0 && en != 1)
++    {
++        en_result.data = false;
++        this->Arm_Joint_En_Cmd_Result->publish(en_result);
++        RCLCPP_ERROR(this->get_logger(), "Set joint enable rejected: invalid value %d (only 0 or 1).", en);
++        return;
++    }
++    if (robot_handle == nullptr)
++    {
++        en_result.data = false;
++        this->Arm_Joint_En_Cmd_Result->publish(en_result);
++        RCLCPP_ERROR(this->get_logger(), "Set joint enable failed: robot_handle is null (driver not connected).");
++        return;
++    }
++    bool all_ok = true;
++    for (int j = 1; j <= arm_dof_g; j++)
++    {
++        int32_t res = Rm_Api.rm_set_joint_en_state(robot_handle, j, en);
++        if (res != 0)
++        {
++            all_ok = false;
++            RCLCPP_WARN(this->get_logger(), "Set joint %d enable(%d) error code is %d", j, en, res);
++        }
++    }
++    en_result.data = all_ok;
++    this->Arm_Joint_En_Cmd_Result->publish(en_result);
++    if (all_ok)
++    {
++        RCLCPP_INFO(this->get_logger(), "Set joint enable(%d) ok (%d joints)", en, arm_dof_g);
++    }
++    else
++    {
++        RCLCPP_ERROR(this->get_logger(), "Set joint enable(%d) completed with errors", en);
++    }
++}
++
+ 
+ void RmArm::Set_Joint_Teach_Callback(rm_ros_interfaces::msg::Jointteach::SharedPtr msg)
+ {
+@@ -4355,6 +4429,15 @@ RmArm::RmArm():
+     Arm_Emergency_Stop_Cmd = this->create_subscription<rm_ros_interfaces::msg::Stop>("rm_driver/emergency_stop_cmd",rclcpp::ParametersQoS(),
+         std::bind(&RmArm::Arm_Emergency_Stop_Callback,this,std::placeholders::_1),
+         sub_opt2);
++    /*********************************【inspection定制】机械臂上下电与关节使能*************************************/
++    Arm_Power_Cmd_Result = this->create_publisher<std_msgs::msg::Bool>("rm_driver/arm_power_result", rclcpp::ParametersQoS());
++    Arm_Power_Cmd = this->create_subscription<std_msgs::msg::Int8>("rm_driver/arm_power_cmd",rclcpp::ParametersQoS(),
++        std::bind(&RmArm::Arm_Set_Power_Callback,this,std::placeholders::_1),
++        sub_opt2);
++    Arm_Joint_En_Cmd_Result = this->create_publisher<std_msgs::msg::Bool>("rm_driver/arm_enable_result", rclcpp::ParametersQoS());
++    Arm_Joint_En_Cmd = this->create_subscription<std_msgs::msg::Int8>("rm_driver/arm_enable_cmd",rclcpp::ParametersQoS(),
++        std::bind(&RmArm::Arm_Set_Joint_En_Callback,this,std::placeholders::_1),
++        sub_opt2);
+     /***********************************************轨迹暂停****************************************/
+     Arm_Pause_Cmd_Result = this->create_publisher<std_msgs::msg::Bool>("rm_driver/pause_result", rclcpp::ParametersQoS());
+     Arm_Pause_Cmd = this->create_subscription<std_msgs::msg::Empty>("rm_driver/pause_cmd",rclcpp::ParametersQoS(),
+diff --git a/rm_gazebo/config/gazebo_65_description.urdf.xacro b/rm_gazebo/config/gazebo_65_description.urdf.xacro
+index b786fa6..b5e1a11 100644
+--- a/rm_gazebo/config/gazebo_65_description.urdf.xacro
++++ b/rm_gazebo/config/gazebo_65_description.urdf.xacro
+@@ -107,6 +107,50 @@
+         </plugin>
+     </gazebo>
+ 
++    <!-- ========== 【inspection定制】D455 相机 eye-in-hand（Link6 前方 3cm）========== -->
++    <link name="camera_link">
++        <inertial>
++            <mass value="0.1"/>
++            <inertia ixx="0.0001" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0001"/>
++        </inertial>
++        <visual>
++            <geometry><box size="0.124 0.067 0.039"/></geometry>
++            <origin xyz="0 0 0" rpy="0 0 0"/>
++            <material name="grey">
++                <color rgba="0.5 0.5 0.5 1"/>
++            </material>
++        </visual>
++    </link>
++
++    <joint name="camera_joint" type="fixed">
++        <parent link="Link6"/>
++        <child link="camera_link"/>
++        <origin xyz="0 0 0.03" rpy="0 0 0"/>   <!-- 安装偏移：末端前方 3cm，实测后调整 -->
++    </joint>
++
++    <gazebo reference="camera_link">
++        <sensor name="camera_color" type="camera">
++            <update_rate>15</update_rate>
++            <camera>
++                <horizontal_fov>1.05</horizontal_fov>
++                <image><width>640</width><height>480</height></image>
++                <clip><near>0.05</near><far>20</far></clip>
++            </camera>
++            <alwaysOn>true</alwaysOn>
++            <visualize>false</visualize>
++        </sensor>
++        <sensor name="camera_depth" type="depth">
++            <update_rate>15</update_rate>
++            <camera>
++                <horizontal_fov>1.05</horizontal_fov>
++                <image><width>640</width><height>480</height></image>
++                <clip><near>0.1</near><far>10</far></clip>
++            </camera>
++            <alwaysOn>true</alwaysOn>
++            <visualize>false</visualize>
++        </sensor>
++    </gazebo>
++    <!-- ========== D455 相机 结束 ========== -->
+ 
+ </robot>
+ 
+diff --git a/rm_gazebo/launch/gz_demo_common.py b/rm_gazebo/launch/gz_demo_common.py
+index 8ebef72..e47b786 100644
+--- a/rm_gazebo/launch/gz_demo_common.py
++++ b/rm_gazebo/launch/gz_demo_common.py
+@@ -65,7 +65,7 @@ def generate_gz_demo_launch(
+         PythonLaunchDescriptionSource(
+             os.path.join(ros_gz_sim_share, "launch", "gz_sim.launch.py")
+         ),
+-        launch_arguments={"gz_args": f"-v 4 -r {world_name}.sdf"}.items(),
++        launch_arguments={"gz_args": f"-v 4 -s -r {world_name}.sdf"}.items(),
+         condition=IfCondition(start_gazebo),
+     )
+ 
+-- 
+2.34.1
+
