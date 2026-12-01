@@ -1,0 +1,15 @@
+--- trajectory_execution_manager.cpp
++++ trajectory_execution_manager.fixed.cpp
+@@ -80 +80,2 @@
+-  private_executor_->cancel();
++  if (private_executor_)
++    private_executor_->cancel();
+@@ -82,0 +84,5 @@
++
++  // Drop the controller actions and their callback groups before unloading the plugin.
++  callback_handler_.reset();
++  if (private_executor_ && controller_mgr_node_)
++    private_executor_->remove_node(controller_mgr_node_);
+@@ -83,0 +90,2 @@
++  controller_manager_.reset();
++  controller_mgr_node_.reset();

@@ -342,15 +342,20 @@ class Inspection:
         tick=time.perf_counter();res=self.call(self.clients['plan'],r,seconds+5).motion_plan_response
         self.stats['planning_ms']+=(time.perf_counter()-tick)*1000;self.stats['planning_calls']+=1
         return res.trajectory if res.error_code.val==1 and res.trajectory.joint_trajectory.points else None
-    def ik(self,T,seeds,on_request=None,timeout_s=.03,max_solutions=None,cache=None):
+    def ik(self,T,seeds,on_request=None,timeout_s=.03,max_solutions=None,cache=None,
+           cache_mode='rounded_success',cache_context=None):
         sols=[]
         for seed_rank,seed in enumerate(seeds):
             cache_key = None
             if cache is not None:
                 target_pose = np.r_[T[:3,3], Rotation.from_matrix(T[:3,:3]).as_quat()]
-                cache_key = (tuple(np.round(target_pose[:3],3)),
-                             tuple(np.round(target_pose[3:],3)),
-                             tuple(np.round(seed,4)))
+                if cache_mode == 'exact_success_only':
+                    cache_key = (tuple(map(float, target_pose)), tuple(map(float, seed)),
+                                 float(timeout_s), cache_context)
+                else:
+                    cache_key = (tuple(np.round(target_pose[:3],3)),
+                                 tuple(np.round(target_pose[3:],3)),
+                                 tuple(np.round(seed,4)))
                 cached = cache.get(cache_key)
                 if cached is not None:
                     q = cached.copy()
