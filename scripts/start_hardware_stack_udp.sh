@@ -4,20 +4,27 @@
 set -eo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+driver_params="${REALMAN_SITE_DRIVER_PARAMS:-$PWD/config/rm65_site_feedback.yaml}"
+camera_params="${REALMAN_SITE_CAMERA_PARAMS:-$PWD/config/d455_deployed.yaml}"
+for site_config in "$driver_params" "$camera_params"; do
+  [[ -f "$site_config" && -r "$site_config" ]] || {
+    echo '请先提供可读的现场驱动和相机配置文件。' >&2
+    exit 2
+  }
+done
 source source_hardware_env.sh
 export ROS_DOMAIN_ID=43
 export ROS_LOCALHOST_ONLY=1
 
 echo "=== 实机硬件栈启动（UDP反馈） ==="
 echo "域: $ROS_DOMAIN_ID"
-echo "机械臂IP: 192.168.124.18"
 echo "模式: UDP反馈（已修复端口转发）"
-echo "手眼外参: Link6 Z+30mm（现场复核）"
 echo ""
 
 exec ros2 launch manipulation_bringup hardware.launch.py \
   start_driver:=true \
-  driver_params:="$PWD/config/rm65_site_feedback.yaml" \
+  driver_params:="$driver_params" \
+  camera_params:="$camera_params" \
   start_camera:=true \
   start_aruco:=true \
   start_inspection:=true \

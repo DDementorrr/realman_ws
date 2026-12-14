@@ -38,6 +38,7 @@ from shape_msgs.msg import SolidPrimitive
 from rm_ros_interfaces.msg import Movej
 from tf2_ros import Buffer, TransformListener
 from rcl_interfaces.srv import GetParameters
+from recorded_depth import add_depth_recording_argument, finish_depth_recording
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'src/inspection_pkg'), str(ROOT/'scripts/reachability')]
@@ -126,6 +127,7 @@ class Inspection:
         j=xml.find("joint[@name='joint6']/origin")
         if abs(float(j.get('xyz').split()[1])+.1668000072)>1e-8: raise RuntimeError('Unexpected d6')
         self.robot_xml = xml
+        self.robot_model_sha256 = hashlib.sha256(ET.tostring(xml, encoding='unicode').encode()).hexdigest()
         self.home = np.array(yaml.safe_load((ROOT/'src/inspection_pkg/config/site_markers_base_provisional.yaml').read_text())['home_joint_state_rad'])
         # 历史文件只取 Home 关节姿态，不读取码的历史坐标。
         self.known = {}; self.progress = {}; self.rows = []; self.mode = None; self.stats = {}; self.map = None
@@ -151,10 +153,14 @@ class Inspection:
     def on_ack(self,m): self.movej_ack=m.data
     def spin(self,seconds=.2):
         end=time.monotonic()+seconds
+        end=min(end, getattr(self, 'recovery_deadline', float('inf')))
         while time.monotonic()<end: rclpy.spin_once(self.node,timeout_sec=.02)
     def until(self,cond,timeout=30):
         deadline=time.monotonic()+timeout
+        deadline=min(deadline, getattr(self, 'recovery_deadline', float('inf')))
         while not cond() and time.monotonic()<deadline: rclpy.spin_once(self.node,timeout_sec=.02)
+        if time.monotonic() >= getattr(self, 'recovery_deadline', float('inf')):
+            raise RuntimeError('visual_recovery_deadline')
         if not cond(): raise RuntimeError('feedback/service timeout')
     def call(self,cli,req,timeout=10):
         f=cli.call_async(req)
@@ -284,16 +290,21 @@ class Inspection:
         parameters.cornerRefinementMethod=cv2.aruco.CORNER_REFINE_SUBPIX
         corners,ids,_=cv2.aruco.detectMarkers(gray,cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50),parameters=parameters)
         found={}
+        vision_stages={}
         if ids is not None:
             cv2.aruco.drawDetectedMarkers(bgr,corners,ids)
             for c,mid in zip(corners,ids.flatten()):
                 c=c.reshape(4,2);mid=int(mid);half=.025
+                stages = vision_stages[mid] = dict(raw_decoded=True, pnp='solve_failed',
+                                                  depth='not_evaluated')
                 obj=np.array([[-half,half,0],[half,half,0],[half,-half,0],[-half,-half,0]],np.float32)
                 ok,rv,tv=cv2.solvePnP(obj,c.astype(np.float32),K,D)
                 if not ok: continue
                 projected,_=cv2.projectPoints(obj,rv,tv,K,D)
                 reproj=float(np.sqrt(np.mean(np.sum((projected.reshape(4,2)-c)**2,axis=1))))
+                stages.update(pnp='reprojection_rejected', reprojection_px=reproj)
                 if reproj>1.5: continue
+                stages.update(pnp='passed', depth='insufficient_samples')
                 center=c.mean(axis=0)
                 mask=np.zeros(z.shape,np.uint8);cv2.fillConvexPoly(mask,np.round(c*.65+center*.35).astype(np.int32),1)
                 yy,xx=np.where((mask>0)&np.isfinite(z)&(z>.03)&(z<3.))
@@ -306,7 +317,10 @@ class Inspection:
                 normal=vt[-1];ray=np.array([(center[0]-K[0,2])/K[0,0],(center[1]-K[1,2])/K[1,1],1.])
                 distance=float(normal@pts.mean(axis=0)/(normal@ray));pc=distance*ray
                 agreement = max(.08, min(.25, .12*distance)) if survey else .08
+                stages.update(depth='pnp_disagreement', agreement_m=agreement,
+                              pnp_depth_error_m=float(np.linalg.norm(pc-tv.ravel())))
                 if np.linalg.norm(pc-tv.ravel())>agreement: continue
+                stages['depth'] = 'passed'
                 if normal@(-pc)<0: normal=-normal
                 R=cv2.Rodrigues(rv)[0];up=R[:,1]-normal*np.dot(normal,R[:,1]);up/=np.linalg.norm(up)
                 R=np.column_stack((np.cross(up,normal),up,normal))
@@ -321,7 +335,8 @@ class Inspection:
                 cv2.putText(bgr,f'ID{mid} {distance:.3f}m',(int(center[0]),int(center[1])+30),cv2.FONT_HERSHEY_SIMPLEX,.45,(0,0,255),1)
         ann=self.bridge.cv2_to_imgmsg(bgr,'bgr8');ann.header=msg.header;self.annotated.publish(ann)
         return found,dict(rgb=bgr,raw_rgb=raw_bgr,depth=z,K=K,D=D,stamp_s=stamp(msg),
-            depth_stamp_s=stamp(depth),joint_stamp_s=stamp(joint),Tbc=Tbc,q=q)
+            depth_stamp_s=stamp(depth),joint_stamp_s=stamp(joint),Tbc=Tbc,q=q,
+            source_depth_encoding=depth.encoding,vision_stages=vision_stages)
 
     def joints_goal(self,q):
         return Constraints(joint_constraints=[JointConstraint(joint_name=n,position=float(v),tolerance_above=1e-5,tolerance_below=1e-5,weight=1.) for n,v in zip(NAMES,q)])
@@ -343,8 +358,8 @@ class Inspection:
         self.stats['planning_ms']+=(time.perf_counter()-tick)*1000;self.stats['planning_calls']+=1
         return res.trajectory if res.error_code.val==1 and res.trajectory.joint_trajectory.points else None
     def ik(self,T,seeds,on_request=None,timeout_s=.03,max_solutions=None,cache=None,
-           cache_mode='rounded_success',cache_context=None):
-        sols=[]
+           cache_mode='rounded_success',cache_context=None,existing_solutions=()):
+        sols=list(existing_solutions)
         for seed_rank,seed in enumerate(seeds):
             cache_key = None
             if cache is not None:
@@ -375,10 +390,35 @@ class Inspection:
             ik.pose_stamped=PoseStamped();ik.pose_stamped.header.frame_id='base_link';ik.pose_stamped.pose=pose(T)
             ik.robot_state=robot_state(seed);ik.avoid_collisions=True
             ik.timeout.sec=int(timeout_s);ik.timeout.nanosec=round((timeout_s-int(timeout_s))*1e9)
-            tick=time.perf_counter();res=self.call(self.clients['ik'],r,2.)
+            tick=time.perf_counter()
+            client = self.clients['ik']
+            sent = False
+            transport_status = 'service_unavailable'
+            try:
+                if not client.service_is_ready():
+                    raise RuntimeError('MoveIt IK service unavailable')
+                transport_status = 'client_send_error'
+                future = client.call_async(r)
+                sent = True
+                transport_status = 'client_wait_failed'
+                self.until(future.done, 2.)
+                transport_status = 'client_response_error'
+                res = future.result()
+                if res is None:
+                    raise RuntimeError('MoveIt IK service returned no response')
+            except Exception:
+                duration_ms = (time.perf_counter() - tick) * 1000
+                if sent:
+                    self.stats['ik_calls'] += 1
+                    self.stats['ik_ms'] += duration_ms
+                if on_request is not None:
+                    on_request(dict(seed_rank=seed_rank, seed=seed, sent=sent, transport_status=transport_status,
+                        ik_success=False, accepted=False, reason=transport_status, duration_ms=duration_ms,
+                        error_code=None, solution=None, cache_hit=False))
+                raise
             duration_ms=(time.perf_counter()-tick)*1000
             self.stats['ik_calls']+=1;self.stats['ik_ms']+=duration_ms
-            q=None;accepted=False;reason='moveit_ik_failed'
+            q=None;accepted=False;reason='moveit_ik_failed';pe=None;ae=None
             if res.error_code.val==1:
                 js=res.solution.joint_state;q=np.array([js.position[js.name.index(n)] for n in NAMES])
                 pe,ae=errors(self.fk(q),T)
@@ -395,10 +435,11 @@ class Inspection:
             if on_request is not None:
                 on_request(dict(seed_rank=seed_rank,seed=seed,ik_success=res.error_code.val==1,
                                 accepted=accepted,reason=reason,duration_ms=duration_ms,
-                                solution=q,cache_hit=False))
+                                error_code=int(res.error_code.val),solution=q,cache_hit=False,sent=True,
+                                fk_position_error_m=pe,fk_orientation_error_rad=ae))
             if accepted and max_solutions is not None and len(sols) >= max_solutions:
                 break
-        return sols
+        return sols[len(existing_solutions):]
     def seeds(self,T,current,count=4):
         fallback=[current,np.zeros(6)]
         if not self.mode.startswith('map_'): return fallback
@@ -438,7 +479,24 @@ class Inspection:
     def run_trajectory(self,traj):
         tick=time.perf_counter();current=self.q();qs=self.trajectory_q(traj)
         if np.max(np.abs(qs[0]-current))>.015 or not self.audit(np.vstack([current,qs])): raise RuntimeError('planned path audit failed')
-        h=self.execute.send_goal_async(ExecuteTrajectory.Goal(trajectory=traj));self.until(h.done,5);handle=h.result()
+        if hasattr(self, 'recovery_deadline'):
+            last = traj.joint_trajectory.points[-1].time_from_start
+            duration = last.sec + last.nanosec * 1e-9
+            if time.monotonic() + duration + 2. > self.recovery_deadline:
+                raise RuntimeError('visual_recovery_insufficient_execution_budget')
+        h=self.execute.send_goal_async(ExecuteTrajectory.Goal(trajectory=traj))
+        try:
+            self.until(h.done,5)
+        except RuntimeError:
+            if hasattr(self, 'recovery_deadline'):
+                # 若接收反馈迟到，收到后也取消已发出的恢复动作。
+                def cancel_if_accepted(future):
+                    goal_handle = future.result()
+                    if goal_handle is not None and goal_handle.accepted:
+                        goal_handle.cancel_goal_async()
+                h.add_done_callback(cancel_if_accepted)
+            raise
+        handle=h.result()
         if not handle.accepted: raise RuntimeError('execution rejected')
         f=handle.get_result_async();last=traj.joint_trajectory.points[-1].time_from_start
         try: self.until(f.done,last.sec+last.nanosec*1e-9+20)
@@ -450,6 +508,7 @@ class Inspection:
             duration_s=last.sec+last.nanosec*1e-9))
     def arrival(self,target,timeout=10):
         stable=0;deadline=time.monotonic()+timeout
+        deadline=min(deadline, getattr(self, 'recovery_deadline', float('inf')))
         while time.monotonic()<deadline:
             self.spin(.1)
             stable=stable+1 if np.max(np.abs(self.q()-target))<.008 else 0
@@ -516,9 +575,14 @@ class Inspection:
         return None
 
     def save_frame(self,path,frame,obs=None):
-        artifacts=save_capture_images(path.parent,path.name,frame['raw_rgb'],frame['depth'],
+        depth = frame['depth']
+        # 32FC1 原始像素已是 float32。仅存盘恢复原精度，在线仍使用 float64 运算。
+        if frame.get('source_depth_encoding') == '32FC1':
+            depth = depth.astype(np.float32, copy=False)
+        artifacts=save_capture_images(path.parent,path.name,frame['raw_rgb'],depth,
             '32FC1',self.info.k,self.info.d)
         d={k:v for k,v in frame.items() if k not in ('rgb','raw_rgb','depth')}
+        d['image_shape'] = list(depth.shape)
         if obs:d['observation']=obs
         d.update(artifacts)
         path.with_suffix('.json').write_text(json.dumps(d,default=plain,indent=2)+'\n')
@@ -603,12 +667,15 @@ def main():
     p.add_argument('--max-candidates',type=int,default=1500)
     p.add_argument('--planner-id',default=json.loads((ROOT/'config/inspection_planning.json').read_text())['planner_id'] if (ROOT/'config/inspection_planning.json').exists() else 'RRTConnectkConfigDefault')
     p.add_argument('--speed-percent',type=int,default=15)
+    add_depth_recording_argument(p)
     args=p.parse_args()
     if not .4<=args.distance<=.7 or args.budget<=0 or args.max_candidates<1: p.error('invalid search parameters')
     rclpy.init();app=None
     try:
         app=Inspection(args);app.run()
-        if not app.rows or not all(r.get('capture_saved',False) for r in app.rows):
+        successful = bool(app.rows) and all(r.get('capture_saved',False) for r in app.rows)
+        finish_depth_recording(app.out, args.depth_recording, successful)
+        if not successful:
             raise SystemExit(2)
     finally:
         if app: app.node.destroy_node()

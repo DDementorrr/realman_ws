@@ -38,7 +38,10 @@ class FlowTests(unittest.TestCase):
             a.route.append(dict(label=label,goal_rad=goal.tolist(),path_rad=[start.tolist(),goal.tolist()]))
             a.previews.append(RobotTrajectory())
         a.plan=plan
-        a.move=lambda q:a.calls.append(('move',dict(q=q.tolist())))
+        def mock_move(q):
+            a.calls.append(('move',dict(q=q.tolist())))
+            a.q = lambda: q.copy()
+        a.move=mock_move
         return a
 
     def test_typo_retries_until_explicit_approval(self):
@@ -139,9 +142,16 @@ class FlowTests(unittest.TestCase):
         import sys
         sys.path.insert(0,str(ROOT/'tools'))
         from commissioning_arm_feedback import fk
-        urdf=ROOT/'records/hardware-inspection-20261113-173811/robot.urdf'
-        bounds=ReachBounds(urdf.read_text());rng=np.random.default_rng(113)
-        for q in rng.uniform(-2,2,(250,6)):self.assertFalse(bounds.excluded(fk(urdf,q)))
+        import xacro
+        from ament_index_python.packages import get_package_share_directory
+        model = Path(get_package_share_directory('rm_description'))/'urdf/rm65b_ctag2f120.urdf.xacro'
+        xml = xacro.process_file(str(model), mappings={'wrist_camera':'true'}).toxml()
+        bounds=ReachBounds(xml);rng=np.random.default_rng(113)
+        with tempfile.TemporaryDirectory() as directory:
+            urdf = Path(directory)/'robot.urdf'
+            urdf.write_text(xml)
+            for q in rng.uniform(-2,2,(250,6)):
+                self.assertFalse(bounds.excluded(fk(urdf,q)))
         impossible=np.eye(4);impossible[:3,3]=[2.,2.,2.]
         self.assertTrue(bounds.excluded(impossible))
 if __name__=='__main__':unittest.main()

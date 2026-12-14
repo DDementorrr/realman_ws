@@ -14,6 +14,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 mkdir -p records
 exec docker run --rm --init -it --network host --ipc host \
   --env REALMAN_ENV_PROFILE=hardware --env ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-42}" \
+  --env REALMAN_SITE_DRIVER_PARAMS=/run/realman/site-feedback.yaml \
+  --env REALMAN_SITE_CAMERA_PARAMS=/run/realman/camera.yaml \
   --device-cgroup-rule 'c 189:* rwm' \
   --volume /dev/bus/usb:/dev/bus/usb \
   --volume /run/udev:/run/udev:ro \

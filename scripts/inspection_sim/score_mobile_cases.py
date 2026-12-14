@@ -35,6 +35,33 @@ def compare_camera_feedback(planned_view, capture):
     return matches, position_error, orientation_error
 
 
+def validate_truth_schema(path):
+    """校验仅供评分使用的旧版或多目标域真值文件。"""
+    truth = json.loads(path.read_text())
+    required = {'seed', 'domain_seed', 'markers'}
+    missing = sorted(required - truth.keys())
+    if missing:
+        raise ValueError(f'{path}: missing truth fields {missing}')
+    ids = [marker['id'] for marker in truth['markers']]
+    if len(ids) != len(set(ids)):
+        raise ValueError(f'{path}: duplicate marker IDs')
+    domains = truth.get('domains')
+    if domains is not None:
+        domain_ids = {domain['domain_id'] for domain in domains}
+        marker_domains = {marker['domain_id'] for marker in truth['markers']}
+        if marker_domains != domain_ids:
+            raise ValueError(f'{path}: domain membership does not cover marker groups')
+        for domain in domains:
+            listed = set(domain['marker_ids'])
+            actual = {marker['id'] for marker in truth['markers']
+                      if marker['domain_id'] == domain['domain_id']}
+            if listed != actual:
+                raise ValueError(f'{path}: marker membership mismatch for domain {domain["domain_id"]}')
+    return dict(path=str(path), schema_version=truth.get('schema_version', 1),
+                marker_count=len(ids), domain_count=len(domains) if domains is not None else 1,
+                marker_ids=sorted(ids), compatible=True)
+
+
 def score(directory):
     truth = json.loads((directory/'scene/truth_scoring_only.json').read_text())
     expected = sorted(marker['id'] for marker in truth['markers'])
@@ -100,8 +127,16 @@ def score(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
-    parser.add_argument('cases', nargs='+')
-    args = parser.parse_args()
+    parser.add_argument('cases', nargs='*')
+    parser.add_argument('--validate-truth-only', action='store_true')
+    args = parser.parse_intermixed_args()
+    if args.validate_truth_only:
+        results = [validate_truth_schema(args.directory/name/'scene/truth_scoring_only.json')
+                   for name in args.cases]
+        print(json.dumps(dict(truth_schema_validation=results), indent=2)+'\n', end='')
+        return 0
+    if not args.cases:
+        parser.error('provide one or more cases or use --validate-truth-only')
     results = [score(args.directory/name) for name in args.cases]
     total = len(results)
     passed = sum(result['success'] for result in results)

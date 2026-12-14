@@ -13,6 +13,7 @@ import time
 import numpy as np
 import rclpy
 from rosidl_runtime_py.convert import message_to_ordereddict
+from recorded_depth import add_depth_recording_argument, finish_depth_recording
 from run_inspection import Inspection, ROOT, plain, NAMES
 
 PLANNERS=['RRTkConfigDefault','RRTstarkConfigDefault','RRTConnectkConfigDefault']
@@ -35,6 +36,7 @@ def main():
     p.add_argument('--planning-time',type=float,default=1.)
     p.add_argument('--speed-percent',type=int,default=15)
     p.add_argument('--execute',action='store_true',help='仅执行Gazebo仿真')
+    add_depth_recording_argument(p)
     args=p.parse_args();args.modes=['legacy_movej'];args.planner_id=PLANNERS[0]
     rclpy.init();app=None
     try:
@@ -115,6 +117,9 @@ def main():
                 executed_segments=sum(r['success'] for r in ex),execution_wall_s=sum(r.get('execution_wall_s',0) for r in ex),actual_route_deg=sum(r.get('actual_path_deg',0) for r in ex)))
         write_csv(app.out/'summary.csv',summaries)
         (app.out/'summary.json').write_text(json.dumps(summaries,indent=2))
+        if args.execute:
+            successful = len(execution) == len(segments)*len(PLANNERS) and all(row['success'] for row in execution)
+            finish_depth_recording(app.out, args.depth_recording, successful)
     finally:
         if app:app.node.destroy_node()
         rclpy.shutdown()

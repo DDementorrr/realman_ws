@@ -20,6 +20,36 @@ map_data="${3:-data/reachability/mobile-rm65-20261118}"
 ik_config="${4:-config/mobile_ik_baseline.json}"
 [[ -f "$map_data/rm4d.npz" && -f "$map_data/manifest.json" ]] || { echo "Missing RM4D map: $map_data" >&2; exit 1; }
 [[ -f "$ik_config" ]] || { echo "Missing IK config: $ik_config" >&2; exit 1; }
+capture_args=()
+if [[ "${CAPTURE_CANDIDATE_POOL:-0}" == 1 ]]; then
+  capture_args=(--capture-candidate-pool)
+elif [[ "${CAPTURE_CANDIDATE_POOL:-0}" != 0 ]]; then
+  echo 'CAPTURE_CANDIDATE_POOL must be 0 or 1' >&2
+  exit 1
+fi
+candidate_ik_args=()
+if [[ -n "${CANDIDATE_POOL_IK:-}" ]]; then
+  [[ -f "$CANDIDATE_POOL_IK" ]] || { echo "Missing candidate pool: $CANDIDATE_POOL_IK" >&2; exit 1; }
+  [[ -n "${CANDIDATE_POOL_STATION_DATA:-}" && -f "$CANDIDATE_POOL_STATION_DATA" ]] || {
+    echo 'CANDIDATE_POOL_STATION_DATA must name selected_station.json' >&2; exit 1;
+  }
+  candidate_ik_args=(--candidate-pool-ik "$CANDIDATE_POOL_IK"
+    --selected-station-data "$CANDIDATE_POOL_STATION_DATA")
+  if [[ "${CANDIDATE_NOMINATION_REPLAY:-0}" == 1 ]]; then
+    candidate_ik_args+=(--candidate-nomination-replay)
+  fi
+  if [[ "${CANDIDATE_UNIQUE_STATION_REPLAY:-0}" == 1 ]]; then
+    candidate_ik_args+=(--candidate-nomination-replay --candidate-unique-station-replay)
+  fi
+  if [[ "${CANDIDATE_REPEATABILITY:-0}" == 1 ]]; then
+    candidate_ik_args+=(--candidate-repeatability
+      --candidate-repeat-count "${CANDIDATE_REPEAT_COUNT:-3}"
+      --candidate-repeat-seed "${CANDIDATE_REPEAT_SEED:-20261201}")
+  fi
+  if [[ -n "${CANDIDATE_STRATEGIES:-}" ]]; then
+    candidate_ik_args+=(--candidate-strategies "$CANDIDATE_STRATEGIES")
+  fi
+fi
 mkdir -p "$2"
 output="$(realpath "$2")"
 launch_pid=''
@@ -108,6 +138,8 @@ for name in "${cases[@]}"; do
     .venv-reachability/bin/python scripts/inspection_sim/run_mobile_inspection.py \
       --collision-map "$folder/scene/collision_map.json" --map-data "$map_data" \
       --count "$count" --output "$folder/run" --optimization-config "$ik_config" \
+      "${capture_args[@]}" \
+      "${candidate_ik_args[@]}" \
       > "$folder/task.log" 2>&1
   ) &
   task_pid=$!
@@ -116,5 +148,10 @@ for name in "${cases[@]}"; do
   printf '%s\n' "$result" > "$folder/exit_code"
   cleanup
   echo "$name: exit $result; $folder"
+  if [[ -n "${CANDIDATE_POOL_IK:-}" && "$result" != 0 ]]; then
+    exit "$result"
+  fi
 done
-python3 scripts/inspection_sim/score_mobile_cases.py "$output" "${cases[@]}"
+if [[ -z "${CANDIDATE_POOL_IK:-}" ]]; then
+  python3 scripts/inspection_sim/score_mobile_cases.py "$output" "${cases[@]}"
+fi
