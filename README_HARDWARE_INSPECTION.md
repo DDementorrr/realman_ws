@@ -68,4 +68,4 @@ bash scripts/run_hardware_inspection.sh
 
 ## Docker 迁移
 
-本工作区使用根目录的镜像和 [Docker 构建与运行入口](README.md#跨机器-docker-环境)。将目标机自己的反馈和相机 YAML 作为参数传给 `scripts/docker_run_hardware.sh`；容器内路径分别为 `/run/realman/site-feedback.yaml`、`/run/realman/camera.yaml`。容器没有预配 RViz 显示，使用 `use_rviz:=false` 做无界面检查。脚本只载入实机环境，不自动连接设备或执行运动。
+Docker 专用于四足拓展坞实机环境，本机仿真不依赖 Docker。先在拓展坞从固定的实机分支提交构建根目录硬件镜像，再把现场反馈和相机 YAML 作为参数传给 `scripts/docker_run_hardware.sh`。控制器模型地图默认从工作区只读挂载，运行前会校验 SHA256。容器启动后只打开 shell，不自动连接驱动或执行运动。详细导入步骤见[实机工作区迁移与 Docker 部署](docs/guide/2026-12-14-实机工作区迁移与Docker部署.md)。

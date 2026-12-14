@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>rm65b_hardware_bringup</name>
+  <version>0.1.0</version>
+  <description>实机专用 RM65B、MoveIt、RealSense 启动入口，不依赖 Gazebo。</description>
+  <maintainer email="ww@example.com">ww</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>inspection_pkg</exec_depend>
+  <exec_depend>realsense2_camera</exec_depend>
+  <exec_depend>robot_realman_moveit_config</exec_depend>
+  <exec_depend>rm_control</exec_depend>
+  <exec_depend>rm_driver</exec_depend>
+  <exec_depend>rm_description</exec_depend>
+  <exec_depend>rm65b_deployment_adapter</exec_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

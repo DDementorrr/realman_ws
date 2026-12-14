@@ -1,0 +1,24 @@
+{
+  "samples": 60000,
+  "collision_free": 56748,
+  "fingerprint": "ef2ac9c2a534b8c5272ba656875a49ee5443359c002a764929f38339c922a91b",
+  "policy": "all_nonadjacent_triangle_mesh_pairs",
+  "shared_raw_bytes": 6028703,
+  "raw_sampling_seconds": 14.001446415000828,
+  "ordinary": {
+    "index_seconds": 0.774449484999991,
+    "cells": 56511,
+    "array_bytes": 3616704,
+    "file_bytes": 407260,
+    "total_build_seconds": 14.775895900000819
+  },
+  "rm4d": {
+    "index_seconds": 8.961631261000036,
+    "cells": 36929,
+    "array_bytes": 2068024,
+    "file_bytes": 273926,
+    "total_build_seconds": 22.963077676000864,
+    "upstream_dense_bool_bytes": 632736,
+    "status": "approximate_requires_IK_limit_and_collision_recheck"
+  }
+}

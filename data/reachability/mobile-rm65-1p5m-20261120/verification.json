@@ -1,0 +1,7 @@
+{
+  "shards": 300,
+  "checked_rows": 1500000,
+  "full": true,
+  "errors": [],
+  "passed": true
+}

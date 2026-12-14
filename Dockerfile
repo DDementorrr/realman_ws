@@ -1,44 +1,39 @@
-# Native-architecture ROS 2 Humble + Gazebo Harmonic image for realman_ws.
-# Build on the destination architecture (linux/amd64 or linux/arm64).
+# 实机专用 ROS 2 Humble 环境。只在目标设备架构上构建，不包含 Gazebo。
 FROM ros:humble-ros-base-jammy
 
-ENV DEBIAN_FRONTEND=noninteractive ROS_DISTRO=humble GZ_VERSION=harmonic REALMAN_ENV_PROFILE=simulation
+ENV DEBIAN_FRONTEND=noninteractive ROS_DISTRO=humble REALMAN_ENV_PROFILE=hardware
+ARG REALMAN_GIT_SHA=unknown
+ENV REALMAN_GIT_SHA=${REALMAN_GIT_SHA}
+LABEL org.opencontainers.image.revision=${REALMAN_GIT_SHA}
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /root/realman_ws
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl gnupg lsb-release git python3-rosdep python3-vcstool \
-      python3-colcon-common-extensions python3-venv python3-opencv python3-numpy python3-scipy \
-      python3-yaml python3-pil python3-matplotlib python3-pip \
+      ca-certificates curl git python3-rosdep \
+      python3-colcon-common-extensions python3-venv python3-opencv python3-numpy \
+      python3-scipy python3-yaml python3-pip \
       build-essential cmake ninja-build pkg-config libusb-1.0-0-dev libfcl-dev \
-      libgl1-mesa-dri mesa-utils iproute2 usbutils \
-      ros-humble-desktop ros-humble-moveit \
+      iproute2 usbutils \
+      ros-humble-moveit \
       ros-humble-robot-state-publisher ros-humble-tf2-ros ros-humble-xacro \
-    && mkdir -p /usr/share/keyrings \
-    && curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable jammy main" > /etc/apt/sources.list.d/gazebo-stable.list \
-    && apt-get update && apt-get install -y --no-install-recommends gz-harmonic \
     && (rosdep init || test -f /etc/ros/rosdep/sources.list.d/20-default.list)
 
-COPY src/ src/
-COPY scripts/ scripts/
-COPY tools/ tools/
-COPY config/ config/
+COPY src/realman_rm65/rm_ros_interfaces/ src/realman_rm65/rm_ros_interfaces/
+COPY src/realman_rm65/rm_control/ src/realman_rm65/rm_control/
+COPY src/realman_rm65/rm_driver/ src/realman_rm65/rm_driver/
+COPY src/realman_rm65/rm_description/ src/realman_rm65/rm_description/
+COPY src/realman_rm65/robot_realman_moveit_config/ src/realman_rm65/robot_realman_moveit_config/
+COPY src/inspection_pkg/ src/inspection_pkg/
+COPY src/realsense-ros/realsense2_camera/ src/realsense-ros/realsense2_camera/
+COPY src/realsense-ros/realsense2_camera_msgs/ src/realsense-ros/realsense2_camera_msgs/
+COPY src/realsense-ros/realsense2_description/ src/realsense-ros/realsense2_description/
+COPY src/ros2_adapters/rm65b_deployment_adapter/ src/ros2_adapters/rm65b_deployment_adapter/
+COPY src/ros2_adapters/rm65b_hardware_bringup/ src/ros2_adapters/rm65b_hardware_bringup/
+COPY scripts/source_build_deps.sh scripts/source_build_deps.sh
+COPY tools/colorize_depth.py tools/commissioning_aruco.py tools/
 COPY source_hardware_env.sh ./
 
-# OSRF ships the Humble/Harmonic bridge for amd64. Build the same version
-# from source alongside gz_ros2_control on arm64.
-RUN rosdep update \
-    && case "$(dpkg --print-architecture)" in \
-      amd64) apt-get install -y --no-install-recommends ros-humble-ros-gzharmonic ;; \
-      arm64) git clone --depth 1 --branch 0.244.12 https://github.com/gazebosim/ros_gz.git /tmp/ros_gz \
-        && mkdir -p .third_party/gz_ros2_control/src \
-        && mv /tmp/ros_gz/{ros_gz_bridge,ros_gz_interfaces,ros_gz_sim} .third_party/gz_ros2_control/src/ ;; \
-      *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
-    esac \
-    && bash scripts/build_gz_ros2_control_harmonic.sh
-
-# A fresh checkout does not contain the host's ignored SDK directory.
+# 使用锁定版本构建 RealSense SDK，支持目标机 USB 相机。
 ARG LIBREALSENSE_COMMIT=dfd6aa91250f5c31521d72d627865417989bb4e7
 COPY vendor/sdk-offline.patch vendor/sdk-deps-versions.json vendor/
 RUN git init vendor/librealsense \
@@ -77,8 +72,8 @@ RUN case "$(dpkg --print-architecture)" in \
     esac \
     && python3 -m venv --system-site-packages .venv-reachability \
     && .venv-reachability/bin/python -m pip install --no-cache-dir python-fcl==0.7.0.11 \
-    && rosdep install --from-paths src --ignore-src \
-         --skip-keys="librealsense2 ros_gz_bridge ros_gz_sim gz_ros2_control" -y \
+    && rosdep update \
+    && rosdep install --from-paths src --ignore-src --skip-keys="librealsense2" -y \
     && cmake -S vendor/librealsense -B build/sdk -G Ninja \
          -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/root/realman_ws/sdk \
          -DREALMAN_SDK_DEPS=/root/realman_ws/vendor/sdk-deps -DFORCE_RSUSB_BACKEND=ON \
@@ -87,13 +82,13 @@ RUN case "$(dpkg --print-architecture)" in \
     && cmake --install build/sdk \
     && source /opt/ros/humble/setup.bash \
     && source scripts/source_build_deps.sh \
-    && colcon build --symlink-install --base-paths src --parallel-workers 2 \
+    && colcon build --symlink-install --base-paths src \
+         --packages-select rm_ros_interfaces rm_control rm_driver rm_description \
+           robot_realman_moveit_config inspection_pkg realsense2_camera_msgs \
+           realsense2_description realsense2_camera rm65b_deployment_adapter \
+           rm65b_hardware_bringup --parallel-workers 2 \
          --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     && source install/local_setup.bash \
-    && cmake -S tools/acceptance_panel -B build/acceptance_panel \
-    && cmake --build build/acceptance_panel --parallel 2 \
-    && ldd "$(ros2 pkg prefix gz_ros2_control)/lib/libgz_ros2_control-system.so" | grep 'libgz-sim8.so' \
-    && ros2 pkg prefix ros_gz_bridge \
     && .venv-reachability/bin/python -c "import cv2, fcl; from rm_ros_interfaces.msg import Movej; from inspection_pkg import targets; assert hasattr(cv2, 'aruco')" \
     && apt-get clean
 
