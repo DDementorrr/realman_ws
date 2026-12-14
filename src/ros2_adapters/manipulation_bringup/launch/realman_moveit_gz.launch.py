@@ -233,7 +233,7 @@ def launch_setup(context):
         output="screen",
     )
 
-    bridge = Node(package="rm65b_deployment_adapter", executable="deployed_sim_bridge",
+    bridge = Node(package="rm65b_simulation_adapter", executable="deployed_sim_bridge",
                   parameters=[{"use_sim_time": True}], output="screen") if deployed else None
     return [
         SetEnvironmentVariable(

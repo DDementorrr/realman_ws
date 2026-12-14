@@ -27,7 +27,6 @@ COPY src/inspection_pkg/ src/inspection_pkg/
 COPY src/realsense-ros/realsense2_camera/ src/realsense-ros/realsense2_camera/
 COPY src/realsense-ros/realsense2_camera_msgs/ src/realsense-ros/realsense2_camera_msgs/
 COPY src/realsense-ros/realsense2_description/ src/realsense-ros/realsense2_description/
-COPY src/ros2_adapters/rm65b_deployment_adapter/ src/ros2_adapters/rm65b_deployment_adapter/
 COPY src/ros2_adapters/rm65b_hardware_bringup/ src/ros2_adapters/rm65b_hardware_bringup/
 COPY scripts/source_build_deps.sh scripts/source_build_deps.sh
 COPY tools/colorize_depth.py tools/commissioning_aruco.py tools/
@@ -85,8 +84,8 @@ RUN case "$(dpkg --print-architecture)" in \
     && colcon build --symlink-install --base-paths src \
          --packages-select rm_ros_interfaces rm_control rm_driver rm_description \
            robot_realman_moveit_config inspection_pkg realsense2_camera_msgs \
-           realsense2_description realsense2_camera rm65b_deployment_adapter \
-           rm65b_hardware_bringup --parallel-workers 2 \
+           realsense2_description realsense2_camera rm65b_hardware_bringup \
+           --parallel-workers 2 \
          --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     && source install/local_setup.bash \
     && .venv-reachability/bin/python -c "import cv2, fcl; from rm_ros_interfaces.msg import Movej; from inspection_pkg import targets; assert hasattr(cv2, 'aruco')" \

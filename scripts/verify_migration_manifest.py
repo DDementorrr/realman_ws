@@ -18,7 +18,6 @@ HARDWARE_PACKAGES = {
     "realsense2_camera",
     "realsense2_camera_msgs",
     "realsense2_description",
-    "rm65b_deployment_adapter",
     "rm65b_hardware_bringup",
 }
 FORBIDDEN_SIMULATION_DEPENDENCIES = {
@@ -38,7 +37,6 @@ DOCKER_INPUTS = (
     "src/realsense-ros/realsense2_camera",
     "src/realsense-ros/realsense2_camera_msgs",
     "src/realsense-ros/realsense2_description",
-    "src/ros2_adapters/rm65b_deployment_adapter",
     "src/ros2_adapters/rm65b_hardware_bringup",
     "scripts/source_build_deps.sh",
     "tools/colorize_depth.py",

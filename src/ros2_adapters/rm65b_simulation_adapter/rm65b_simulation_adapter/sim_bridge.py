@@ -17,7 +17,7 @@ from geometry_msgs.msg import Pose
 from std_msgs.msg import Bool, Empty
 from rm_ros_interfaces.msg import Movej, Jointpos, Jointspeed, Jointerrorcode, Jointenflag
 from tf2_ros import Buffer, TransformListener
-from .contract import ARM_NAMES, validate_arm
+from rm65b_deployment_adapter.contract import ARM_NAMES, validate_arm
 
 
 class SimBridge(Node):

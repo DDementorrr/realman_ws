@@ -11,13 +11,15 @@
 | `src/realman_rm65/rm_description` | 持久化 RM65B 校准模型 | 共用，需确认拓展坞现场模型身份 |
 | `src/realman_rm65/rm_driver`、`rm_control`、`rm_ros_interfaces` | RM65 驱动、控制和消息 | Docker 构建输入，驱动包保持冻结基线 |
 | `src/realman_rm65/robot_realman_moveit_config`、`src/inspection_pkg` | MoveIt 配置和巡检公共逻辑 | Docker 构建输入；运行仍需现场参数和接口匹配 |
-| `src/realsense-ros`、`src/ros2_adapters/rm65b_deployment_adapter` | 相机和实机适配基础 | Docker 只选取相机驱动、消息、描述和部署适配包 |
+| `src/realsense-ros`、`src/ros2_adapters/rm65b_deployment_adapter` | 相机和部署接口契约 | Docker 选取相机驱动、消息和描述，不带 Gazebo 专用接口契约包 |
 | `src/ros2_adapters/rm65b_hardware_bringup` | 实机启动入口 | 当前转接机械臂硬件 launch，不含多站底盘 backend |
 | `scripts/inspection_sim`、`robot_gazebo`、仿真 bringup 和实验脚本 | Gazebo 场景、多站仿真与评分 | 留在同一个 Git 工作区，硬件镜像不复制、不构建 |
 | `data/reachability` | 带校验和的历史仿真图与控制器图 | Git 跟踪；运行容器时只读挂载，控制器图当前尚未接入硬件启动逻辑 |
 | `records`、现场 YAML、构建目录、虚拟环境、SDK 缓存和嵌套仓库 | 本机数据或现场状态 | 被忽略或排除，不作为 Git 迁移内容 |
 
 实机分支保留完整工程的 Git 跟踪内容，以便实机与仿真继续共用规则和模型。分支不会缩小 clone。硬件镜像通过 Dockerfile 的显式源码输入和 colcon 包选择隔离运行依赖。拓展坞应 clone 已提交的 `hardware/mobile-multistation`，不要打包复制开发机整个目录。
+
+当前目录边界仍在整理中。`inspection_pkg` 内同时有算法、ROS 节点和实机流程，多站规划入口也直接依赖 Gazebo 应用。完整问题清单、配置/脚本整理规则和分阶段改造顺序见[工作区架构审查](docs/architecture/2026-12-14-工作区架构审查与分阶段整理.md)。该文档描述目标结构与尚未完成项，不表示核心算法包或多站实机后端已经建成。
 
 ## 原生环境构建
 
@@ -189,7 +191,7 @@ Docker 仅用于实机目标机，本机仿真按前面的原生流程运行。�
 bash scripts/docker_build.sh
 ```
 
-镜像不含 Gazebo、仿真启动包或仿真实验脚本。构建只选取 RM65 驱动、校准模型、实机 MoveIt 配置、RealSense、实机巡检包和 `rm65b_hardware_bringup`。硬件参数文件从目标机只读挂载，地图也在运行时从 Git 工作区只读挂载，不写入镜像。
+镜像不含 Gazebo、仿真启动包、部署仿真桥或仿真实验脚本。构建只选取 RM65 驱动、校准模型、实机 MoveIt 配置、RealSense、实机巡检包和 `rm65b_hardware_bringup`。硬件参数文件从目标机只读挂载，地图也在运行时从 Git 工作区只读挂载，不写入镜像。
 
 地图资产说明、用途和 SHA256 验证见 [`data/reachability/README.md`](data/reachability/README.md)。当前仿真多站基线仍用旧的 6 万样本地图；150 万样本控制器地图作为实机候选筛选资产，加载后仍需要模型匹配、逆解、限位、碰撞和连续路径复核。
 
