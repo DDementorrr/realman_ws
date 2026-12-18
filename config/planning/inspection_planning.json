@@ -1,0 +1,7 @@
+{
+  "planner_id": "RRTConnectkConfigDefault",
+  "planning_time_s": 1.0,
+  "speed_percent": 15,
+  "view_distance_m": {"min": 0.4, "preferred": 0.55, "max": 0.7},
+  "route_policy": "home_between_targets"
+}

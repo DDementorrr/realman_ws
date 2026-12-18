@@ -106,7 +106,7 @@ def static_checks():
         children = [j.find('child').attrib['link'] for j in robot.findall('joint')]
         assert len(children) == len(set(children)), 'Multiple TF parents'
         # 固定组合模型负责全部相机静态 TF；实机 RealSense 配置必须关闭驱动 TF，避免重复父子变换。
-        deployed_camera_config = yaml.safe_load((ROOT / 'config/d455_deployed.yaml').read_text())
+        deployed_camera_config = yaml.safe_load((ROOT / 'config/profiles/hardware/d455_deployed.yaml').read_text())
         camera_node = deployed_camera_config.get('/camera', deployed_camera_config.get('camera', {}))
         assert camera_node['ros__parameters']['publish_tf'] is False
         model_children = {j.find('child').get('link') for j in arm.findall('joint')}

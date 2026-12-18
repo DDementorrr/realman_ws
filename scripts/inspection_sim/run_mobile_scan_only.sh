@@ -12,7 +12,7 @@ usage() {
 scene_dir="$(realpath "$1")"
 output="$2"
 map_data="${3:-data/reachability/mobile-rm65-20261118}"
-ik_config="${4:-config/mobile_ik_baseline.json}"
+ik_config="${4:-config/experiments/simulation/mobile_ik_baseline.json}"
 [[ "$ROS_DOMAIN_ID" == 86 ]] || { echo 'ROS_DOMAIN_ID must be 86' >&2; exit 1; }
 [[ ! -e "$output" ]] || { echo "Output already exists: $output" >&2; exit 1; }
 [[ -f "$scene_dir/scene.sdf" && -f "$scene_dir/collision_map.json" ]] || usage

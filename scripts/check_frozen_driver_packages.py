@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def hashes(directory):
+    """按包内相对路径散列文件，验证目录结构和文件内容都未漂移。"""
     return {str(p.relative_to(directory)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in directory.rglob('*') if p.is_file() and '__pycache__' not in p.parts}
 
@@ -17,7 +18,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--official-root', type=Path, help='归档内 upstream/realman_ros2 的位置')
     args = parser.parse_args()
-    baseline = json.loads((ROOT/'config/frozen_driver_packages.json').read_text())
+    # JSON 严格格式不含注释，基线字段含义和官方差异说明见 config/README.md。
+    baseline = json.loads((ROOT/'config/baseline/frozen_driver_packages.json').read_text())
     for name, spec in baseline['packages'].items():
         current = hashes(ROOT/spec['source'])
         if current != spec['baseline_sha256']:

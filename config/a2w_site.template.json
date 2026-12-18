@@ -1,16 +1,1 @@
-{
-  "model": "A2-W Pro",
-  "physical_backend": "unsupported",
-  "confirmed_firmware": null,
-  "vendor_approved_sdk_commit": null,
-  "site_interface_name": null,
-  "site_device_address": null,
-  "command_frame_units_and_signs": null,
-  "allowed_modes_and_motion_limits": null,
-  "stop_watchdog_and_disconnect_contract": null,
-  "localization_frame_and_clock": null,
-  "settled_pose_source_and_tolerance": null,
-  "deck_height_to_vendor_height_calibration": null,
-  "loaded_mass_center_of_gravity_and_calibration": null,
-  "site_signoff": null
-}
+templates/a2w_site.template.json

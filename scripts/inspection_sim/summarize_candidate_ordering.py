@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from run_mobile_inspection import iter_json_array
+from candidate_pool import iter_json_array
 
 
 def digest(value):

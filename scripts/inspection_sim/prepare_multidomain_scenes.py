@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """生成并检查四组可重复多目标域场景，不启动仿真。"""
 import argparse
+from itertools import combinations
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -37,26 +39,74 @@ def validate_case(case_dir):
     centers = []
     for domain in truth['domains']:
         center = domain['center_world_xy_m']
+        yaw = domain['wall_yaw_rad']
+        tangent = [math.cos(yaw), math.sin(yaw)]
+        normal = [-math.sin(yaw), math.cos(yaw)]
         centers.append(center)
         if any(abs(value) > 2.0 for value in center):
             errors.append(f"domain_{domain['domain_id']}_outside_4m_square")
         markers = [item for item in truth['markers'] if item['domain_id'] == domain['domain_id']]
         xy = [item['center_world_m'][:2] for item in markers]
         z = [item['center_world_m'][2] for item in markers]
-        x_span = max(value[0] for value in xy) - min(value[0] for value in xy)
-        y_span = max(value[1] for value in xy) - min(value[1] for value in xy)
+        local_xy = []
+        plane_offsets = []
+        for point in xy:
+            relative = [point[index] - center[index] for index in range(2)]
+            local_xy.append([sum(relative[index] * basis[index] for index in range(2))
+                             for basis in (tangent, normal)])
+        x_span = max(value[0] for value in local_xy) - min(value[0] for value in local_xy)
+        y_span = max(value[1] for value in local_xy) - min(value[1] for value in local_xy)
         z_span = max(z) - min(z)
+        wall_offset = domain.get('target_wall_plane_offset_m', .012)
+        plane_offsets = [value[1] + .35 for value in local_xy]
+        pair_distances = [math.dist(a['center_world_m'], b['center_world_m'])
+                          for a, b in combinations(markers, 2)]
+        minimum_pair_distance = min(pair_distances, default=float('inf'))
+        minimum_code_edge_gap = minimum_pair_distance - .05 * math.sqrt(2.)
+        sdf_marker_position_errors = []
+        sdf_marker_yaw_errors = []
+        for marker in markers:
+            model = models.get(f"marker_{marker['id']}")
+            if model is None:
+                continue
+            pose = [float(value) for value in model.findtext('pose').split()]
+            sdf_marker_position_errors.append(math.dist(pose[:3], marker['center_world_m']))
+            sdf_marker_yaw_errors.append(abs(math.atan2(
+                math.sin(pose[5] - yaw), math.cos(pose[5] - yaw))))
+        sdf_marker_position_error = max(sdf_marker_position_errors, default=float('inf'))
+        sdf_marker_yaw_error = max(sdf_marker_yaw_errors, default=float('inf'))
         domain_summaries.append(dict(domain_id=domain['domain_id'], target_count=len(markers),
             center_world_xy_m=center, marker_ids=sorted(item['id'] for item in markers),
-            world_xy_bounds_m=[[min(p[i] for p in xy), max(p[i] for p in xy)] for i in (0, 1)],
-            world_xy_span_m=[x_span, y_span], height_bounds_world_m=[min(z), max(z)],
-            height_span_m=z_span))
-        if len(markers) not in (4, 5) or x_span > .600001 or y_span > .600001 or z_span > .200001:
+            wall_local_xy_bounds_m=[[min(p[i] for p in local_xy), max(p[i] for p in local_xy)]
+                                    for i in (0, 1)],
+            wall_tangent_span_m=x_span, wall_normal_span_m=y_span,
+            wall_plane_offset_bounds_m=[min(plane_offsets), max(plane_offsets)],
+            wall_plane_max_error_m=max(abs(value-wall_offset) for value in plane_offsets),
+            height_bounds_world_m=[min(z), max(z)], height_span_m=z_span,
+            minimum_center_distance_m=minimum_pair_distance,
+            minimum_code_edge_gap_m=minimum_code_edge_gap,
+            sdf_marker_position_max_error_m=sdf_marker_position_error,
+            sdf_marker_yaw_max_error_rad=sdf_marker_yaw_error))
+        if (len(markers) not in (4, 5) or x_span > .700001 or y_span > .000001
+                or z_span > .200001 or max(abs(value-wall_offset) for value in plane_offsets) > .000001
+                or minimum_pair_distance < .12 or sdf_marker_position_error > 1e-9
+                or sdf_marker_yaw_error > 1e-9):
             errors.append(f"domain_{domain['domain_id']}_target_bounds_invalid")
         wall_name = f"inspection_wall_{domain['domain_id']}"
         model = models.get(wall_name)
         if model is None:
             errors.append(f'missing_sdf_{wall_name}')
+        else:
+            wall_pose = [float(value) for value in model.findtext('pose').split()]
+            expected_wall_pose = [center[0] - .35 * normal[0],
+                                  center[1] - .35 * normal[1], .8]
+            wall_position_error = math.dist(wall_pose[:3], expected_wall_pose)
+            wall_yaw_error = abs(math.atan2(
+                math.sin(wall_pose[5] - yaw), math.cos(wall_pose[5] - yaw)))
+            domain_summaries[-1]['sdf_wall_position_error_m'] = wall_position_error
+            domain_summaries[-1]['sdf_wall_yaw_error_rad'] = wall_yaw_error
+            if wall_position_error > 1e-9 or wall_yaw_error > 1e-9:
+                errors.append(f'sdf_wall_pose_mismatch_{domain["domain_id"]}')
     minimum_center_distance = min(
         ((sum((a[i] - b[i]) ** 2 for i in (0, 1)) ** .5)
          for i, a in enumerate(centers) for b in centers[i+1:]), default=float('inf'))

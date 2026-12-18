@@ -17,7 +17,7 @@ from moveit_msgs.msg import RobotTrajectory
 from inspection_pkg.hardware_auto_inspection_v2 import HardwareAutoInspectionV2, ExecutionCancelled
 from inspection_pkg.site_inspection_walkthrough import Walkthrough
 from inspection_pkg.inspection_safety import NAMES
-from inspection_pkg.kinematic_bounds import ReachBounds
+from inspection_core.kinematic_bounds import ReachBounds
 from inspection_pkg.capture_artifacts import depth_color
 
 ROOT=Path(__file__).resolve().parents[1]

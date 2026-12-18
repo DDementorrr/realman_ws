@@ -24,6 +24,7 @@ from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 import yaml
 
+from inspection_core.capture_geometry import aim_camera_at as _aim_camera_at
 from inspection_pkg.capture_artifacts import save_capture_images
 
 JOINTS = [f'joint{i}' for i in range(1, 7)]
@@ -42,18 +43,8 @@ def stamp_seconds(stamp):
 
 
 def aim_camera_at(target, distance, up=np.array([0., 0., 1.])):
-    z_axis = target / np.linalg.norm(target)
-    y_down = -up + np.dot(up, z_axis) * z_axis
-    if np.linalg.norm(y_down) < 1e-6:
-        up = np.array([0., 1., 0.])
-        y_down = -up + np.dot(up, z_axis) * z_axis
-    y_down /= np.linalg.norm(y_down)
-    x_right = np.cross(y_down, z_axis)
-    x_right /= np.linalg.norm(x_right)
-    camera = np.eye(4)
-    camera[:3, :3] = np.column_stack((x_right, y_down, z_axis))
-    camera[:3, 3] = target - distance * z_axis
-    return camera
+    """保留现场拍摄入口，光学坐标系计算由核心模块提供。"""
+    return _aim_camera_at(target, distance, up)
 
 
 class Walkthrough:

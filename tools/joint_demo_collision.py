@@ -13,7 +13,7 @@ def main():
     request=json.loads(a.request.read_text())
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/reachability'))
     from model import RM65Model
-    cfg=json.loads((Path(__file__).resolve().parents[1]/'config/reachability_rm65_controller_1p5m.json').read_text())
+    cfg=json.loads((Path(__file__).resolve().parents[1]/'config/reachability/controller_rm65_1p5m.json').read_text())
     cfg['urdf']=request['urdf'];model=RM65Model(cfg)
     start=np.asarray(request['start_deg'],float);goal=np.asarray(request['goal_deg'],float)
     if start.shape!=(6,) or goal.shape!=(6,) or not np.isfinite([start,goal]).all():

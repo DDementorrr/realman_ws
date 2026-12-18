@@ -30,18 +30,18 @@ RM4D 本地源码 commit 为 `970aa03227685e755ac82949cb292db0d8524d29`。若换
 
 ## 移动巡检地图构建记录
 
-移动巡检使用的 RM4D 源码仓库为 `https://github.com/mrudorfer/rm4d.git`，构建时检出的 commit 为 `970aa03227685e755ac82949cb292db0d8524d29`。仓库链接、commit、采样参数和机器人模型输入记录在 `config/reachability_rm65_controller_1p5m.json`。重新构建 150 万次采样的地图时执行：
+移动巡检使用的 RM4D 源码仓库为 `https://github.com/mrudorfer/rm4d.git`，构建时检出的 commit 为 `970aa03227685e755ac82949cb292db0d8524d29`。仓库链接、commit、采样参数和机器人模型输入记录在 `config/reachability/controller_rm65_1p5m.json`。重新构建 150 万次采样的地图时执行：
 
 ```bash
 cd /home/ww/realman_ws
 .venv-reachability/bin/python scripts/reachability/run.py \
-  --config config/reachability_rm65_controller_1p5m.json \
+  --config config/reachability/controller_rm65_1p5m.json \
   --out data/reachability/mobile-rm65-1p5m-20261120 sample
 .venv-reachability/bin/python scripts/reachability/run.py \
-  --config config/reachability_rm65_controller_1p5m.json \
+  --config config/reachability/controller_rm65_1p5m.json \
   --out data/reachability/mobile-rm65-1p5m-20261120 verify --full
 .venv-reachability/bin/python scripts/reachability/run.py \
-  --config config/reachability_rm65_controller_1p5m.json \
+  --config config/reachability/controller_rm65_1p5m.json \
   --out data/reachability/mobile-rm65-1p5m-20261120 index
 ```
 

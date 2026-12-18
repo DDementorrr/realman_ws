@@ -33,21 +33,32 @@ from moveit_msgs.msg import (Constraints, JointConstraint, RobotState,
 from moveit_msgs.srv import GetMotionPlan, GetPlanningScene, GetPositionFK, GetPositionIK
 from rosidl_runtime_py.convert import message_to_ordereddict
 from rm_ros_interfaces.msg import Movej, Jointenflag, Jointerrorcode
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from inspection_pkg.site_inspection_walkthrough import Walkthrough
 from inspection_pkg import targets
-from inspection_pkg.viewpoints import CAMERA_ROLL_DEG
-from inspection_pkg.inspection_safety import (NAMES, MARGIN, ordered,
-                                              turning_points, validate_speed, VELOCITY_CAPS,
-                                              scene_content)
+from inspection_core.viewpoints import CAMERA_ROLL_DEG
+from inspection_core.joint_paths import ordered_joint_positions, turning_points
+from inspection_pkg.inspection_safety import (NAMES, MARGIN, validate_speed,
+                                              VELOCITY_CAPS, scene_content)
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
 def planning_defaults():
-    # 共用配置由重复仿真实验生成；显式命令行参数可覆盖。
-    cfg=ROOT/'config/inspection_planning.json'
-    return json.loads(cfg.read_text()) if cfg.exists() else {'planner_id':'RRTConnectkConfigDefault','planning_time_s':2.}
+    # 共用规划默认值随实机镜像发布，显式命令行参数可覆盖。
+    config_relative_path = Path('config/planning/inspection_planning.json')
+    source_config = ROOT / config_relative_path
+    if source_config.is_file():
+        return json.loads(source_config.read_text())
+
+    # 普通安装时从 ament package prefix 向上定位工作区配置，不通过 package share 查找。
+    package_prefix = Path(get_package_prefix('inspection_pkg'))
+    for workspace_root in (package_prefix.parent, package_prefix.parent.parent):
+        workspace_config = workspace_root / config_relative_path
+        if workspace_config.is_file():
+            return json.loads(workspace_config.read_text())
+
+    return {'planner_id':'RRTConnectkConfigDefault','planning_time_s':2.}
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
@@ -89,7 +100,7 @@ class HardwareAutoInspectionV2(Walkthrough):
         self.last_view_candidate=None
 
     def on_joints(self, msg):
-        try: ordered(msg.name, msg.position)
+        try: ordered_joint_positions(msg.name, msg.position, NAMES)
         except (KeyError, ValueError): return
         super().on_joints(msg)
         self.last_joint_receive = time.monotonic()
@@ -114,7 +125,7 @@ class HardwareAutoInspectionV2(Walkthrough):
         self.spin(.02)
         if not self.joints or time.monotonic()-self.last_joint_receive>.5:
             raise RuntimeError('Missing/stale arm feedback')
-        return ordered(self.joints[-1].name,self.joints[-1].position)
+        return ordered_joint_positions(self.joints[-1].name,self.joints[-1].position,NAMES)
 
     def param(self, names):
         if not self.move_group_params.wait_for_service(timeout_sec=3): raise RuntimeError('MoveIt unavailable')
@@ -280,10 +291,10 @@ class HardwareAutoInspectionV2(Walkthrough):
         if result.error_code.val!=1: raise RuntimeError(f'{label}: MoveIt error {result.error_code.val}')
         traj=result.trajectory.joint_trajectory
         if not traj.points: raise RuntimeError(label+': empty MoveIt path')
-        points=[ordered(traj.joint_names,p.positions) for p in traj.points]
+        points=[ordered_joint_positions(traj.joint_names,p.positions,NAMES) for p in traj.points]
         if np.max(abs(points[-1]-goal))>.002: raise RuntimeError('Planner returned wrong goal')
         self.check_path(points)
-        path=turning_points(start,points)
+        path=turning_points(start,points,NAMES)
         self.previews.append(result.trajectory)
         item=dict(label=label,goal_rad=goal.tolist(),path_rad=[p.tolist() for p in path],
                   collision_checks=0,collision_validation='MoveIt planning',planner_id=self.args.planner_id,
@@ -332,7 +343,7 @@ class HardwareAutoInspectionV2(Walkthrough):
             self.plan_marker_view(mid)
             rec=json.loads((self.output/f'plan_best_pose_id_{mid}.json').read_text())['candidate']
             self.validate_candidate_pose(rec)
-            goal=ordered(NAMES,rec['joints'])
+            goal=ordered_joint_positions(NAMES,rec['joints'],NAMES)
             q=self.plan(q,goal,f'id_{mid}')
             self.route[-1]['target_id']=mid;self.route[-1]['candidate']=rec
             self.save_progress()
@@ -495,7 +506,7 @@ class HardwareAutoInspectionV2(Walkthrough):
                 self.plan_marker_view(mid)
                 rec=json.loads((self.output/f'plan_best_pose_id_{mid}.json').read_text())['candidate']
                 self.validate_candidate_pose(rec)
-                self.plan(self.q(),ordered(NAMES,rec['joints']),f'id_{mid}')
+                self.plan(self.q(),ordered_joint_positions(NAMES,rec['joints'],NAMES),f'id_{mid}')
             except Exception as exc:
                 row=dict(label=f'id_{mid}',status='not_planned',reason=repr(exc))
                 self.target_results.append(row);self.event('target_skipped',**row)

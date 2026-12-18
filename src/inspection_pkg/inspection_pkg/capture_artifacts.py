@@ -7,21 +7,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from inspection_core.capture_geometry import depth_display_indices
+from inspection_core.perception_geometry import square_marker_object_points
+
 DEPTH_DISPLAY = dict(min_m=.25, max_m=3., colormap='TURBO', invalid_color='black')
 
 
 def depth_color(depth, encoding):
-    raw=np.asarray(depth)
-    if encoding=='16UC1':
-        meters=raw.astype(np.float32)*.001
-        valid=(raw>0)&(raw<65535)
-    elif encoding=='32FC1':
-        meters=raw.astype(np.float32)
-        valid=np.isfinite(meters)&(meters>0)
-    else:raise ValueError('深度单位未定义: '+encoding)
-    scaled=np.clip((np.where(valid,meters,0)-.25)*255/2.75,0,255).astype(np.uint8)
-    color=cv2.applyColorMap(scaled,cv2.COLORMAP_TURBO)
-    color[~valid]=0
+    """对深度显示索引应用 TURBO 色表，并以黑色显示无效像素。"""
+    indices, valid = depth_display_indices(depth, encoding)
+    color = cv2.applyColorMap(indices, cv2.COLORMAP_TURBO)
+    color[~valid] = 0
     return color
 
 
@@ -35,8 +31,7 @@ def annotate_aruco(color, K=None, D=None, side_m=.05):
     observations=[]
     if ids is not None:
         cv2.aruco.drawDetectedMarkers(pixels,corners,ids)
-        half=side_m/2
-        obj=np.array([[-half,half,0],[half,half,0],[half,-half,0],[-half,-half,0]],np.float32)
+        obj=square_marker_object_points(side_m)
         for corner,mid in zip(corners,ids.ravel()):
             row=dict(id=int(mid),corners_px=corner.reshape(4,2).tolist(),side_m=side_m)
             if K is not None:

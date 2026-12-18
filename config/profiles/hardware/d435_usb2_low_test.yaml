@@ -1,0 +1,14 @@
+# D435 USB 2.0 低带宽测试模板。填写当前设备序列号并确认 USB 链路。
+/camera:
+  ros__parameters:
+    camera_name: camera
+    serial_no: "REPLACE_WITH_CAMERA_SERIAL"
+    enable_color: true
+    enable_depth: true
+    enable_infra1: false
+    enable_infra2: false
+    enable_gyro: false
+    enable_accel: false
+    rgb_camera.color_profile: "424x240x6"
+    depth_module.depth_profile: "480x270x6"
+    align_depth.enable: true

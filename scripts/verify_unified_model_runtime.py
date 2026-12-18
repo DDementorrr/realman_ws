@@ -32,7 +32,7 @@ def main():
     args = parser.parse_args()
     if os.environ.get('REALMAN_ENV_PROFILE') != 'simulation' or os.environ.get('ROS_DOMAIN_ID') != '86':
         raise RuntimeError('仅允许source scripts/source_sim_env.sh后的仿真域86')
-    cfg = json.loads((ROOT/'config/reachability_rm65_controller_1p5m.json').read_text())
+    cfg = json.loads((ROOT/'config/reachability/controller_rm65_1p5m.json').read_text())
     model = RM65Model(cfg)
     rclpy.init()
     node = rclpy.create_node('verify_unified_model', parameter_overrides=[

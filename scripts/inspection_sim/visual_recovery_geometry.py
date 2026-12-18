@@ -3,6 +3,7 @@ import time
 
 import cv2
 import numpy as np
+from inspection_core.candidate_ranking import select_alternate_centers
 
 
 MIN_CENTER_SHIFT_M = .02
@@ -59,54 +60,19 @@ def visibility(mid, observed, camera, intrinsics, distortion, shape):
 def alternate_centers(views, mid, observed, camera, intrinsics, distortion, shape, policy,
                       *, deadline=float('inf')):
     """在现有退化阶段内排序；相同光心的滚转仍由原 IK 搜索处理。"""
-    origin = camera[:3, 3]
-    groups = {}
-    for view in views:
-        if time.monotonic() >= deadline:
-            raise RuntimeError('visual_recovery_deadline')
-        position = view['camera'][:3, 3]
-        if np.linalg.norm(position - origin) <= MIN_CENTER_SHIFT_M:
-            continue
-        key = (*np.round(position, 6), int(view['degradation_stage']))
-        groups.setdefault(key, []).append(view)
+    def expired():
+        return time.monotonic() >= deadline
 
-    estimates = {}
+    def estimate_center(view):
+        # 原视点几何已检查画面范围，单独记录实际通过 IK 的滚转投影。
+        return visibility(mid, observed, view['camera'], intrinsics, distortion, shape)
 
-    def estimate_center(rolls):
-        if time.monotonic() >= deadline:
-            raise RuntimeError('visual_recovery_deadline')
-        view = rolls[0]
-        key = id(rolls)
-        if key not in estimates:
-            # 原视点几何已检查画面范围，单独记录实际通过 IK 的滚转投影。
-            estimates[key] = visibility(mid, observed, view['camera'], intrinsics, distortion, shape)
-        return estimates[key]
-
-    def rank(rolls):
-        view = rolls[0]
-        estimate = estimate_center(rolls)
-        shift = float(np.linalg.norm(view['camera'][:3, 3] - origin))
-        if estimate is None:
-            return (view['degradation_stage'], True, float('inf'), view['tier'])
-        # 深度接近或重叠小也不剔除；以光心位移作为动作代价的粗筛。
-        score = estimate['overlap'] + .25 * shift + .15 / max(estimate['min_edge_px'], 1.)
-        return (view['degradation_stage'], not estimate['in_frame'], score, view['tier'])
-
-    if policy == 'occlusion':
-        def by_stage():
-            for stage in sorted({key[3] for key in groups}):
-                yield from sorted((rolls for key, rolls in groups.items() if key[3] == stage),
-                                  key=rank)
-        ordered = by_stage()
-    else:
-        ordered = groups.values()
-    selected = []
-    for rolls in ordered:
-        position = rolls[0]['camera'][:3, 3]
-        if any(np.linalg.norm(position - item['center_world']) <= MIN_CENTER_SHIFT_M
-               for item in selected):
-            continue
-        selected.append(dict(center_world=position, views=rolls, estimate=estimate_center(rolls)))
-        if len(selected) >= MAX_EXTRA_CENTERS:
-            break
-    return selected
+    return select_alternate_centers(
+        views,
+        camera[:3, 3],
+        estimate_center,
+        expired=expired,
+        policy=policy,
+        minimum_center_shift_m=MIN_CENTER_SHIFT_M,
+        maximum_centers=MAX_EXTRA_CENTERS,
+    )

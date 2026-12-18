@@ -89,8 +89,10 @@ def run(args):
         raise RuntimeError('MoveIt-only simulation profile/domain 86 required')
     import numpy as np
     import rclpy
+    from inspection_core.view_search import view_joint_metrics
     from mobile_geometry import CollisionMap, base_tf
-    from replay_ordering_decision_requests import Replay, DELTA_LIMITS, MARGIN_LIMITS
+    from replay_ordering_decision_requests import Replay
+    from simulation_profile import VIEW_JOINT_GATES, VIEW_SEARCH
     from run_inspection import Inspection, LIMITS, errors, plain
     from run_mobile_inspection import MobileInspection
     from replay_logged_candidate_targets import load_map
@@ -109,7 +111,7 @@ def run(args):
         def call(self, client, request, timeout=10.):
             return Inspection.call(self, self.clients[client] if isinstance(client, str) else client, request, timeout)
 
-    cfg = json.loads((ROOT/'config/reachability_rm65_controller_1p5m.json').read_text())
+    cfg = json.loads((ROOT/'config/reachability/controller_rm65_1p5m.json').read_text())
     maps = {label: (json.loads((path/'manifest.json').read_text())['fingerprint'], path)
             for label, path in MAPS.items()}
     frozen = json.loads(args.samples.read_text())
@@ -127,6 +129,7 @@ def run(args):
                         fingerprints={label: value[0] for label, value in maps.items()},
                         maps={label: str(value[1]) for label, value in maps.items()},
                         path_checks='not evaluated; no arm execution', max_map_seeds=4)
+        settings['view_search'] = VIEW_SEARCH
         (args.output/'session.json').write_text(json.dumps(settings, indent=2)+'\n')
         order = list(enumerate(frozen['samples']))
         if args.batch == 2:
@@ -187,11 +190,11 @@ def run(args):
                                   transport_error=failure, view_rejection=None, qualified=False)
                     if report['accepted']:
                         q = report['solution']
-                        dq = np.max(np.abs(q-current))
-                        margin = np.min(1. - np.abs(q)/LIMITS)
+                        margin, dq, outside_gate = view_joint_metrics(
+                            q, current, VIEW_JOINT_GATES[stage], joint_limits=LIMITS)
                         report.update(solution_joint_delta_rad=dq, solution_joint_margin=margin)
                         camera = base_tf(site, height) @ replay.fk(q) @ hand_eye
-                        reason = ('view_degradation_limit' if dq > DELTA_LIMITS[stage] or margin < MARGIN_LIMITS[stage]
+                        reason = ('view_degradation_limit' if outside_gate
                                   else replay.world.visible(marker, camera, intrinsics, shape))
                         report.update(view_rejection=reason, qualified=reason is None)
                     key = fingerprint(seed.tolist())

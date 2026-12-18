@@ -14,7 +14,6 @@
   watch             bool   默认 true（监听文件变化自动重载）
   poll_period       double 默认 2.0 秒
 """
-import math
 import os
 
 import rclpy
@@ -22,32 +21,12 @@ import yaml
 from geometry_msgs.msg import TransformStamped
 from rclpy.node import Node
 from tf2_ros.static_transform_broadcaster import StaticTransformBroadcaster
+from inspection_core.transforms import matrix_to_quaternion as _matrix_to_quaternion
 
 
 def matrix_to_quaternion(m):
-    """3x3 旋转矩阵（行优先的嵌套序列）-> (x, y, z, w)。
-
-    与 calibration.matrix_to_quaternion 同一套分支算法，只是不依赖 numpy
-    （矩阵只用到 [0..2][0..2]，所以传 4x4 也可以）。
-    """
-    tr = m[0][0] + m[1][1] + m[2][2]
-    if tr > 0:
-        s = math.sqrt(tr + 1.0) * 2
-        w, x = 0.25 * s, (m[2][1] - m[1][2]) / s
-        y, z = (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s
-    elif m[0][0] > m[1][1] and m[0][0] > m[2][2]:
-        s = math.sqrt(1.0 + m[0][0] - m[1][1] - m[2][2]) * 2
-        w, x = (m[2][1] - m[1][2]) / s, 0.25 * s
-        y, z = (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s
-    elif m[1][1] > m[2][2]:
-        s = math.sqrt(1.0 + m[1][1] - m[0][0] - m[2][2]) * 2
-        w, x = (m[0][2] - m[2][0]) / s, (m[0][1] + m[1][0]) / s
-        y, z = 0.25 * s, (m[1][2] + m[2][1]) / s
-    else:
-        s = math.sqrt(1.0 + m[2][2] - m[0][0] - m[1][1]) * 2
-        w, x = (m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s
-        y, z = (m[1][2] + m[2][1]) / s, 0.25 * s
-    return float(x), float(y), float(z), float(w)
+    """保留 TF 节点旧函数名，核心版本只依赖 Python 标量。"""
+    return _matrix_to_quaternion(m)
 
 
 def read_yaml(path, default=None):

@@ -169,7 +169,7 @@ class ControllerBench(Bench):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--config', type=Path, default=HW/'config/reachability_rm65_controller_1p5m.json')
+    p.add_argument('--config', type=Path, default=HW/'config/reachability/controller_rm65_1p5m.json')
     p.add_argument('--data', type=Path, default=HW/'data/reachability/rm65-controller-1p5m-20261111')
     p.add_argument('--results', type=Path, required=True)
     p.add_argument('--repeats', type=int, default=3)

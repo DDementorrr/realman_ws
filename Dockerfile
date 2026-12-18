@@ -23,11 +23,14 @@ COPY src/realman_rm65/rm_control/ src/realman_rm65/rm_control/
 COPY src/realman_rm65/rm_driver/ src/realman_rm65/rm_driver/
 COPY src/realman_rm65/rm_description/ src/realman_rm65/rm_description/
 COPY src/realman_rm65/robot_realman_moveit_config/ src/realman_rm65/robot_realman_moveit_config/
+COPY src/inspection_core/ src/inspection_core/
 COPY src/inspection_pkg/ src/inspection_pkg/
 COPY src/realsense-ros/realsense2_camera/ src/realsense-ros/realsense2_camera/
 COPY src/realsense-ros/realsense2_camera_msgs/ src/realsense-ros/realsense2_camera_msgs/
 COPY src/realsense-ros/realsense2_description/ src/realsense-ros/realsense2_description/
 COPY src/ros2_adapters/rm65b_hardware_bringup/ src/ros2_adapters/rm65b_hardware_bringup/
+# 实机和仿真读取同一份规划默认值，现场设备参数仍由运行时挂载。
+COPY config/planning/ config/planning/
 COPY scripts/source_build_deps.sh scripts/source_build_deps.sh
 COPY tools/colorize_depth.py tools/commissioning_aruco.py tools/
 COPY source_hardware_env.sh ./
@@ -83,7 +86,7 @@ RUN case "$(dpkg --print-architecture)" in \
     && source scripts/source_build_deps.sh \
     && colcon build --symlink-install --base-paths src \
          --packages-select rm_ros_interfaces rm_control rm_driver rm_description \
-           robot_realman_moveit_config inspection_pkg realsense2_camera_msgs \
+           robot_realman_moveit_config inspection_core inspection_pkg realsense2_camera_msgs \
            realsense2_description realsense2_camera rm65b_hardware_bringup \
            --parallel-workers 2 \
          --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \

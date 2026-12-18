@@ -36,10 +36,10 @@ def generate_launch_description():
         Node(package='robot_state_publisher',executable='robot_state_publisher',parameters=[params,{'publish_robot_description':True}],output='screen'),
         Node(package='moveit_ros_move_group',executable='move_group',parameters=[mg],output='screen'),
         Node(executable=str(hw/'build/acceptance_panel/hardware_panel_probe'),
-             arguments=[str(hw/'config/commissioning_hardware.rviz'),str(record/'panel-probe')],
+             arguments=[str(hw/'config/visualization/commissioning_hardware.rviz'),str(record/'panel-probe')],
              parameters=[params],remappings=[('/rm_driver/movej_cmd','/commissioning/blocked_movej_cmd')],
              condition=IfCondition(LaunchConfiguration('probe')),output='screen'),
         Node(package='rviz2',executable='rviz2',parameters=[params],
-             arguments=['-d',str(hw/'config/commissioning_hardware.rviz')],
+             arguments=['-d',str(hw/'config/visualization/commissioning_hardware.rviz')],
              remappings=[('/rm_driver/movej_cmd','/commissioning/blocked_movej_cmd')],
              condition=UnlessCondition(LaunchConfiguration('probe')),output='screen')])

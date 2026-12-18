@@ -2,37 +2,30 @@
 """只在任务退出后读取仿真真值，统计固定用例的单站位任务结果。"""
 import argparse
 import json
-import math
 from pathlib import Path
+import sys
 
-import numpy as np
+try:
+    from inspection_core.capture_geometry import (
+        CAMERA_ORIENTATION_TOLERANCE_DEG,
+        CAMERA_POSITION_TOLERANCE_M,
+        JOINT_FEEDBACK_TOLERANCE_RAD,
+        compare_camera_feedback,
+    )
+except ModuleNotFoundError as exc:
+    if exc.name != 'inspection_core':
+        raise
+    # 独立复核历史记录时，允许从源码加载核心包，无需加载 ROS 工作区。
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src' / 'inspection_core'))
+    from inspection_core.capture_geometry import (
+        CAMERA_ORIENTATION_TOLERANCE_DEG,
+        CAMERA_POSITION_TOLERANCE_M,
+        JOINT_FEEDBACK_TOLERANCE_RAD,
+        compare_camera_feedback,
+    )
 
 
 CAMERA_ROLL_DEG = (0.0, 90.0, 180.0, 270.0)
-CAMERA_POSITION_TOLERANCE_M = 0.01
-CAMERA_ORIENTATION_TOLERANCE_DEG = 2.0
-JOINT_FEEDBACK_TOLERANCE_RAD = 0.02
-
-
-def compare_camera_feedback(planned_view, capture):
-    """Compare the confirmed camera target with the pose measured at capture."""
-    expected = np.asarray(planned_view['camera_world'], dtype=float)
-    observed = np.asarray(capture['observation']['camera_world'], dtype=float)
-    if expected.shape != (4, 4) or observed.shape != (4, 4):
-        return False, None, None
-    position_error = float(np.linalg.norm(expected[:3, 3] - observed[:3, 3]))
-    relative_rotation = expected[:3, :3].T @ observed[:3, :3]
-    cosine = float(np.clip((np.trace(relative_rotation) - 1.0) / 2.0, -1.0, 1.0))
-    orientation_error = math.degrees(math.acos(cosine))
-    planned_joints = np.asarray(planned_view['q'], dtype=float)
-    measured_joints = np.asarray(capture['observation']['q'], dtype=float)
-    if planned_joints.shape != (6,) or measured_joints.shape != (6,):
-        return False, position_error, orientation_error
-    joint_error = float(np.max(np.abs(planned_joints - measured_joints)))
-    matches = (position_error <= CAMERA_POSITION_TOLERANCE_M and
-               orientation_error <= CAMERA_ORIENTATION_TOLERANCE_DEG and
-               joint_error <= JOINT_FEEDBACK_TOLERANCE_RAD)
-    return matches, position_error, orientation_error
 
 
 def validate_truth_schema(path):

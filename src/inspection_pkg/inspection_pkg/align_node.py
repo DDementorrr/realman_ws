@@ -44,7 +44,17 @@ from tf2_ros import Buffer, TransformListener
 
 from inspection_pkg import calibration as calib
 from inspection_pkg import targets
-from inspection_pkg.viewpoints import CAMERA_ROLL_DEG, camera_pose, marker_axes, rolled_camera_pose
+from inspection_core.joint_seed_metrics import pick_ik_solution, symmetric_limit_margin
+from inspection_core.perception_geometry import (
+    alignment_tool_offset,
+    filter_alignment_depth,
+    pixel_error_from_uv,
+)
+from inspection_core.viewpoints import (
+    CAMERA_ROLL_DEG, camera_pose, camera_pose_to_link6, fixed_base_search_stages,
+    observed_marker_geometry, refinement_tilts, rolled_camera_pose, rotation_between,
+    view_azimuths, view_distance_step_groups, view_solution_score,
+)
 
 MOVEJ_CMD = '/rm_driver/movej_cmd'
 MOVEJ_RESULT = '/rm_driver/movej_result'
@@ -381,17 +391,12 @@ class AlignNode(Node):
         if info is None:
             return False, f'未检测到目标({self.target_type})', None
         h, w = img.shape[:2]
-        cu = self.desired_u if self.desired_u >= 0 else float(self.K[0, 2])
-        cv_ = self.desired_v if self.desired_v >= 0 else float(self.K[1, 2])
-        info['error_px'] = np.array([info['uv'][0] - cu, info['uv'][1] - cv_])
-        info['desired'] = (cu, cv_)
+        info['error_px'], info['desired'] = pixel_error_from_uv(
+            info['uv'], self.K, self.desired_u, self.desired_v)
         info['frame'] = self._active_cam_frame
         info['src'] = self._active_src
         Z = float(info['p_cam'][2])            # 自适应 Z 滤波：真实位移直接重置
-        if self._z_filt is None or abs(Z - self._z_filt) > 0.05:
-            self._z_filt = Z
-        else:
-            self._z_filt = 0.7 * self._z_filt + 0.3 * Z
+        self._z_filt = filter_alignment_depth(Z, self._z_filt)
         return True, 'ok', info
 
     def _tcp_offset(self):
@@ -536,33 +541,16 @@ class AlignNode(Node):
 
     @staticmethod
     def _joint_margin(q):
-        """关节限位余量：0=贴限位，1=在中位。返回最小的那个关节的余量。"""
-        return min(1.0 - abs(float(q[i])) / JOINT_LIMITS[i] for i in range(6))
+        """返回固定基座巡检使用的对称关节限位余量。"""
+        return symmetric_limit_margin(q, JOINT_LIMITS)
 
     def _pick_solution(self, sols):
-        """从多个 IK 解里挑一个。
-
-        A4 改进：不再只取"关节变化最小"（那会把腕关节冻住、把手臂推向限位/奇异），
-        而是先淘汰限位余量过小的解，再优先挑余量最大的（同余量时取 Δq 小的）。
-        """
-        if not sols:
-            return None
-        cand = []
-        for jj, dq in sols:
-            if any(abs(float(jj[i])) > JOINT_LIMITS[i]-self.hard_joint_margin for i in range(6)):
-                continue
-            mg = self._joint_margin(jj)
-            if mg < self.ik_margin_min:
-                continue
-            cand.append((mg, float(dq), jj))
-        if not cand:
-            return None
-        if self.ik_pick == 'dq':
-            mg, dq, jj = min(cand, key=lambda t: t[1])
-        else:
-            near = [c for c in cand if c[1] <= self.ik_dq_pref] or cand
-            mg, dq, jj = max(near, key=lambda t: (round(t[0], 3), -t[1]))
-        return jj, dq, mg
+        """用当前节点参数选择可接受的 IK 解。"""
+        return pick_ik_solution(
+            sols, JOINT_LIMITS, hard_margin=self.hard_joint_margin,
+            min_margin=self.ik_margin_min, mode=self.ik_pick,
+            preferred_dq=self.ik_dq_pref,
+        )
 
     def _pose_error(self, T_target):
         """当前 Link6 实际位姿 vs 目标位姿 -> (位置误差m, 姿态误差rad)。"""
@@ -691,24 +679,7 @@ class AlignNode(Node):
     @staticmethod
     def _rot_between(a, b):
         """把向量 a 旋到 b 的最小旋转矩阵。"""
-        a = np.asarray(a, np.float64)
-        b = np.asarray(b, np.float64)
-        a = a / np.linalg.norm(a)
-        b = b / np.linalg.norm(b)
-        v = np.cross(a, b)
-        c = float(np.dot(a, b))
-        if c > 1.0 - 1e-9:
-            return np.eye(3)
-        if c < -1.0 + 1e-9:
-            ax = np.array([1.0, 0.0, 0.0])
-            if abs(a[0]) > 0.9:
-                ax = np.array([0.0, 1.0, 0.0])
-            ax = ax - a * float(np.dot(a, ax))
-            ax = ax / np.linalg.norm(ax)
-            K = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
-            return np.eye(3) + 2.0 * K @ K
-        K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
-        return np.eye(3) + K + K @ K * (1.0 / (1.0 + c))
+        return rotation_between(a, b)
 
     @staticmethod
     def _pose_from_T(T):
@@ -801,22 +772,13 @@ class AlignNode(Node):
         Z = float(info['p_cam'][2])
         # Z 低通滤波：只在噪声级别(≤5cm)做平滑；真实位移直接重置，
         # 否则换位姿后残留值会让距离判断严重滞后（曾造成 0.58 vs 0.79 的假读数）
-        if self._z_filt is None or abs(Z - self._z_filt) > 0.05:
-            self._z_filt = Z
-        else:
-            self._z_filt = 0.7 * self._z_filt + 0.3 * Z
+        self._z_filt = filter_alignment_depth(Z, self._z_filt)
         Z = self._z_filt
         T_tool_cam = self._lookup(self.tool_frame, self._active_cam_frame)
-        d_tool, d_cam = targets.tool_offset_from_pixel_error(
-            du, dv, Z, self.K, T_tool_cam[:3, :3], self.gain)
-        if self.target_distance > 0.0:
-            # 相机光轴 +z 为前方：需要靠近时前进 (Z - 目标)
-            dz = (Z - self.target_distance) * self.gain
-            d_cam = d_cam + np.array([0.0, 0.0, dz])
-            d_tool = T_tool_cam[:3, :3] @ d_cam
-        n = float(np.linalg.norm(d_tool))
-        if n > self.max_step_m:                      # 单步限幅，避免 MoveL 规划失败
-            d_tool = d_tool * (self.max_step_m / n)
+        # 深度滤波和 TF 属于节点；位移几何及普通单步限幅由纯核心计算。
+        d_tool, d_cam = alignment_tool_offset(
+            du, dv, Z, self.K, T_tool_cam[:3, :3], self.gain,
+            self.target_distance, self.max_step_m)
         return d_tool, d_cam, Z
 
     # ---------- 服务 ----------
@@ -1034,10 +996,9 @@ class AlignNode(Node):
             line = ''
             if info is not None:
                 # 注意: targets.detect() 不返回 error_px（那是 _detect() 补的），这里自己算
-                cu = self.desired_u if self.desired_u >= 0 else float(K[0, 2])
-                cv_ = self.desired_v if self.desired_v >= 0 else float(K[1, 2])
-                du = float(info['uv'][0] - cu)
-                dv = float(info['uv'][1] - cv_)
+                error, _ = pixel_error_from_uv(
+                    info['uv'], K, self.desired_u, self.desired_v)
+                du, dv = map(float, error)
                 err = float((du * du + dv * dv) ** 0.5)
                 try:
                     _cv2.drawMarker(vis, (int(info['uv'][0]), int(info['uv'][1])),
@@ -1065,7 +1026,7 @@ class AlignNode(Node):
         return camera_pose(M, D, tilt, az, aim_dev, roll, m_up, n_dir, a1, a2)
 
     def _plan_view_solution(self, camera, T_lc, seeds, dq_lim, mg_min):
-        flange = camera @ np.linalg.inv(T_lc)
+        flange = camera_pose_to_link6(camera, T_lc)
         if self._reach_bounds is not None and self._reach_bounds.excluded(flange):
             self._plan_excluded += 1
             return None
@@ -1100,8 +1061,8 @@ class AlignNode(Node):
             res_px = abs(aim) * np.pi / 180.0 * fx
             # 距离优先：先在偏好距离上把所有倾斜试一遍；该距离完全无解才换距离。
             # 距离阶梯"先近后远"（用户偏好更近）。
-            for di in range(0, self.plan_dist_n + 1):
-                for sgn in ([1] if di == 0 else [-1, 1]):
+            for di, signs in view_distance_step_groups(self.plan_dist_n):
+                for sgn in signs:
                     D = D_pref + sgn * di * self.plan_dist_steps
                     if not budget_ok():
                         break
@@ -1111,7 +1072,7 @@ class AlignNode(Node):
                         found = None
                         if not budget_ok():
                             break
-                        for az in ([0] if tilt == 0 else range(0, 360, int(self.plan_az_step))):
+                        for az in view_azimuths(tilt, int(self.plan_az_step)):
                             if not budget_ok():
                                 break
                             for roll in (CAMERA_ROLL_DEG if self._camera_roll_discrete else self.plan_rolls):
@@ -1128,8 +1089,8 @@ class AlignNode(Node):
                                 if dq > dq_lim or mg < mg_min:
                                     continue
                                 measured_roll = roll if solved_roll is None else solved_roll
-                                sc = (res_px, abs(D - D_pref), tilt,
-                                      abs(measured_roll), -mg, dq)
+                                sc = view_solution_score(
+                                    res_px, D, D_pref, tilt, measured_roll, mg, dq)
                                 if found is None or sc < found[0]:
                                     found = (sc, {'D': D, 'tilt': tilt, 'az': az,
                                                   'roll': measured_roll, 'aim_dev': aim,
@@ -1172,7 +1133,7 @@ class AlignNode(Node):
         try:
             if self.plan_model_file:
                 from pathlib import Path
-                from inspection_pkg.kinematic_bounds import ReachBounds
+                from inspection_core.kinematic_bounds import ReachBounds
                 model = Path(self.plan_model_file).read_text()
                 self._reach_bounds = ReachBounds(model)
         except (OSError, ValueError) as exc:
@@ -1229,37 +1190,37 @@ class AlignNode(Node):
         return self._plan_best_geometry(info,T_bc,T_lc,resp,log)
 
     def _plan_best_geometry(self,info,T_bc,T_lc,resp,log):
-        cam = T_bc[:3, 3].copy()
-        R_bc = T_bc[:3, :3].copy()
-        M = cam + R_bc @ np.asarray(info['p_cam'], np.float64)   # 码心(基座系)
-        d_now = float(np.linalg.norm(cam - M))
-        R_ct = info['T_cam_target'][:3, :3]
-        n_dir, m_up, a1, a2 = marker_axes(M, cam, R_bc @ R_ct)
+        M, d_now, n_dir, m_up, a1, a2 = observed_marker_geometry(
+            T_bc,
+            info['p_cam'],
+            info['T_cam_target'][:3, :3],
+        )
         D_pref = min(self.plan_max_dist, max(self.plan_min_dist,
                      self.plan_pref_dist if self.plan_pref_dist > 0 else d_now))
         # 规划用较少初值(2个)以扩大候选覆盖
         seeds = [self._joints() or [0.0] * 6, [0.0] * 6]
+        ideal, relaxed, off_axis = fixed_base_search_stages(
+            self.plan_joint_limit, self.plan_margin_min, self.plan_aim_devs)
 
         self.get_logger().info('plan: 检测完成 码心=%s 距基座%.3fm 当前距离%.3fm 偏好%.3fm'
                                % (np.round(M, 3), float(np.linalg.norm(M)), d_now, D_pref))
         # ① 理想档：光轴严格指向码心
         self.get_logger().info('plan: ① 理想档(光轴指向码心) 开始')
         hit = self._plan_search(M, n_dir, a1, a2, m_up, T_lc, d_now, D_pref,
-                                [0.0], self.plan_joint_limit, self.plan_margin_min, seeds)
+                                *ideal, seeds)
         degraded, reason = False, ''
         if hit is None:
             self.get_logger().info('plan: ① 无解 -> ② 放宽安全余量')
             # ② 放宽安全余量
             hit = self._plan_search(M, n_dir, a1, a2, m_up, T_lc, d_now, D_pref,
-                                    [0.0], self.plan_joint_limit * 1.3,
-                                    max(0.02, self.plan_margin_min * 0.5), seeds)
+                                    *relaxed, seeds)
             if hit is not None:
                 degraded, reason = True, '需放宽限位余量/关节变化'
         if hit is None:
             self.get_logger().info('plan: ② 无解 -> ③ 降级(允许光轴偏离)')
             # ③ 降级：允许光轴偏离码心（照片里码会偏心）
             hit = self._plan_search(M, n_dir, a1, a2, m_up, T_lc, d_now, D_pref,
-                                    self.plan_aim_devs, self.plan_joint_limit * 1.5, 0.02, seeds)
+                                    *off_axis, seeds)
             if hit is not None:
                 degraded, reason = True, '该码位置受限：只能偏视(预计偏心 %.0fpx)' % hit[0][0]
 
@@ -1280,10 +1241,9 @@ class AlignNode(Node):
         local_opt = True
         if self.plan_refine and r['aim_dev'] == 0.0 and not degraded:
             best2 = hit
-            for dt in (-5.0, 5.0):
+            for tilt in refinement_tilts(r['tilt']):
                 if self._plan_calls[0] >= self.plan_max_ik or time.monotonic() >= self._wrist_deadline:
                     break
-                tilt = max(0.0, r['tilt'] + dt)
                 roll = r['roll']
                 T = self._cam_pose_for(M, r['D'], tilt, r['az'], 0.0, roll, m_up, n_dir, a1, a2, None)
                 pick = self._plan_view_solution(T, T_lc, seeds, self.plan_joint_limit, self.plan_margin_min)
@@ -1293,7 +1253,8 @@ class AlignNode(Node):
                 if dq > self.plan_joint_limit or mg < self.plan_margin_min:
                     continue
                 roll = roll if solved_roll is None else solved_roll
-                sc = (0.0, abs(r['D'] - D_pref), tilt, abs(roll), -mg, dq)
+                sc = view_solution_score(
+                    0.0, r['D'], D_pref, tilt, roll, mg, dq)
                 if sc < best2[0]:
                     best2 = (sc, {'D': r['D'], 'tilt': tilt, 'az': r['az'],
                                   'roll': roll, 'aim_dev': 0.0, 'jj': list(jj),

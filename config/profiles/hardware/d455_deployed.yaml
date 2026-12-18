@@ -1,0 +1,15 @@
+# D455 参数模板。填写拓展坞本地相机序列号；固定校准模型负责静态 TF。
+/camera:
+  ros__parameters:
+    camera_name: camera
+    publish_tf: false
+    serial_no: "REPLACE_WITH_CAMERA_SERIAL"
+    enable_color: true
+    enable_depth: true
+    enable_infra1: false
+    enable_infra2: false
+    enable_gyro: false
+    enable_accel: false
+    rgb_camera.color_profile: "1280x800x15"
+    depth_module.depth_profile: "640x480x15"
+    align_depth.enable: true

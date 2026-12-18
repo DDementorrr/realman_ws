@@ -24,7 +24,7 @@ def generate_launch_description():
                 'wrist_camera':'true', 'wrist_camera_sensor':'true',
                 'world_file':LaunchConfiguration('world_file'),
                 'mobile_base':LaunchConfiguration('mobile_base'),
-                'rviz_config':str(project/'config/inspection_sim.rviz'),
+                'rviz_config':str(project/'config/visualization/inspection_sim.rviz'),
                 'headless':LaunchConfiguration('headless'), 'use_rviz':LaunchConfiguration('use_rviz')}.items()),
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='inspection_camera_bridge',
             arguments=['/inspection/rgbd/image@sensor_msgs/msg/Image[gz.msgs.Image',

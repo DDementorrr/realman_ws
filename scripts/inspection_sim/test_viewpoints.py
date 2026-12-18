@@ -1,12 +1,46 @@
 #!/usr/bin/env python3
-"""Regression checks for observed-normal geometry and lexicographic tiers."""
+"""回归检查观测法向、视点姿态和候选退化顺序。"""
 from pathlib import Path
 import sys
 import unittest
 import numpy as np
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'src/inspection_pkg'))
-from inspection_pkg.viewpoints import marker_axes, candidate_tiers
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'src/inspection_core'))
+from inspection_core.viewpoints import marker_axes, candidate_tiers
+from inspection_core.view_search import (
+    ViewSearchBudget, preview_roll_groups, roll_search_order, view_joint_metrics,
+)
+
+
+class ViewSearchTests(unittest.TestCase):
+    def test_preview_does_not_spend_budget_or_start_timer(self):
+        now = 0.
+        budget = ViewSearchBudget(max_views=3, view_budget_s=5., first_stage_max_views=2,
+                                  first_stage_budget_s=1., now=lambda: now)
+        views = [dict(degradation_stage=stage, tier=stage) for stage in (0, 0, 0, 1, 1, 1)]
+        self.assertEqual(preview_roll_groups(views, budget), {0: views[:2], 1: views[3:]})
+        now = 12.
+        self.assertTrue(budget.admit(0))
+        now = 13.
+        self.assertTrue(budget.admit(0))
+        self.assertFalse(budget.admit(0))
+        now = 13.01
+        self.assertTrue(budget.expired(0))
+        self.assertTrue(budget.admit(1))
+
+    def test_cross_roll_checks_primary_before_fallback_and_next_tier(self):
+        views = [dict(tier=tier) for tier in (0, 0, 0, 1)]
+        order = roll_search_order(views, {0: 2}, cross_roll_enabled=True, pruned=True)
+        self.assertEqual([select for _, _, select in order], [False, False, True, True])
+
+    def test_joint_gate_includes_equality(self):
+        # 两个条件刚好取等时允许继续做可见性和路径检查。
+        target = np.array([1.5, 0., 0., 0., 0., 0.])
+        def outside(gate):
+            return view_joint_metrics(target, np.zeros(6), gate, joint_limits=np.full(6, 2.))[2]
+        self.assertFalse(outside((1.5, .25)))
+        self.assertTrue(outside((1.49, .25)))
+        self.assertTrue(outside((1.5, .26)))
 
 
 class ViewpointTests(unittest.TestCase):

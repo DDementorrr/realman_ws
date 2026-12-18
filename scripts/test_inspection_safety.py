@@ -4,7 +4,9 @@ import sys
 from pathlib import Path
 import unittest
 import numpy as np
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src/inspection_pkg'))
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'src/inspection_core'))
+sys.path.insert(0,str(ROOT/'src/inspection_pkg'))
 from inspection_pkg.inspection_safety import NAMES, MARGIN, STEP, ordered, dense_path, probes, validate_speed, scene_content, turning_points, meets_view_standoff
 
 class SafetyTests(unittest.TestCase):

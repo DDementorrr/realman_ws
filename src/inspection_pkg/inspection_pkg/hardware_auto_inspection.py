@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""
-实机自动巡检（2026-11-13）
-基于仿真验证流程，适配实机接口
-- 安全速度5%
-- 碰撞余量5°
-- 可视化预览+用户确认
-- ArUco在线识别
-- align_node视点选择
-- MoveIt规划与执行
+"""旧版实机巡检流程，保留用于对应 2026-11-13 历史记录。
+
+此实现通过 FollowJointTrajectory action 执行，和当前 v2 的官方 MoveJ
+请求流程不同。它没有注册为 console entry，当前操作入口使用
+``hardware_auto_inspection_v2`` 或 ``hardware_auto_inspection_v2_continuous``。
+两套接口行为不同，因此不能把此模块当作 v2 的兼容转发或安全替代。
 """
 
 import rclpy

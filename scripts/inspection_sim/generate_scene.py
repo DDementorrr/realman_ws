@@ -212,20 +212,33 @@ def main():
         if args.low_obstacle and domain_index == 1:
             boxes.append(scene_box(world, 'low_obstacle', [*(.46*xy), .09], [.23, .23, .18], yaw, '.65 .25 .12 1'))
         points = []
-        while len(points) < count:
-            bounds = ([ -.30, -.30], [.30, .30]) if args.domains else ([ -.30, .35], [.30, .95])
-            local_xy = point_rng.uniform(*bounds)
-            if all(np.linalg.norm(local_xy - existing) > .10 for existing in points):
-                if args.domains:
-                    tangent = np.array([np.cos(yaw), np.sin(yaw)])
-                    normal = np.array([-tangent[1], tangent[0]])
-                    local_xy = np.array([np.dot(local_xy, tangent), np.dot(local_xy, normal)])
-                points.append(local_xy)
+        if args.domains:
+            # 保留旧位置采样的随机数消耗，避免更改后续域高度及场景复现序列。
+            legacy_points = []
+            while len(legacy_points) < count:
+                local_xy = point_rng.uniform([-.30, -.30], [.30, .30])
+                if all(np.linalg.norm(local_xy - existing) > .10 for existing in legacy_points):
+                    legacy_points.append(local_xy)
+
+            # 目标在墙面切向均匀铺开，墙法向固定到朝向巡检区域的一侧。
+            tangent_offsets = np.linspace(-.34, .34, count)
+            points = [np.array([offset, -.338]) for offset in tangent_offsets]
+        else:
+            while len(points) < count:
+                local_xy = point_rng.uniform([-.30, .35], [.30, .95])
+                if all(np.linalg.norm(local_xy - existing) > .10 for existing in points):
+                    points.append(local_xy)
         marker_ids = all_ids[id_offset:id_offset + count]
         id_offset += count
         z_center = domain_z_centers[domain_index - 1]
-        zs = (point_rng.uniform(z_center - .10, z_center + .10, count)
-              if z_center is not None else point_rng.uniform(.35, .95, count))
+        if args.domains:
+            # 不同高度交错，降低相邻标签在斜视投影中的重叠概率。
+            height_offsets = np.array([-.08, .08, -.08, .08, 0.])[:count]
+            zs = z_center + height_offsets
+            # 消耗与旧版本相同的随机数，保持后续域的高度中心序列一致。
+            point_rng.uniform(z_center - .10, z_center + .10, count)
+        else:
+            zs = point_rng.uniform(.35, .95, count)
         domain_markers = []
         for marker_id, local_point, z in zip(marker_ids, points, zs):
             x, y = (float(local_point[0]), float(local_point[1])) if args.domains else (float(local_point[0]), 0.)
@@ -236,12 +249,18 @@ def main():
                 item['center_base_m'] = [x, -.8, marker_z]
             marker_truth.append(item)
             domain_markers.append(marker_id)
-        truth_domains.append(dict(domain_id=domain_index, center_world_xy_m=xy.tolist(),
-                                  wall_yaw_rad=yaw, marker_ids=domain_markers,
-                                  target_count=count,
-                                  target_xy_offset_bounds_m=([[-.30, .30], [-.30, .30]] if args.domains else [[-.30, .30], [0.35, .95]]),
-                                  target_height_bounds_world_m=[float(np.min(zs)+.15),
-                                                                float(np.max(zs)+.15)]))
+        domain_truth = dict(domain_id=domain_index, center_world_xy_m=xy.tolist(),
+                            wall_yaw_rad=yaw, marker_ids=domain_markers,
+                            target_count=count,
+                            target_xy_offset_bounds_m=([[-.34, .34], [-.338, -.338]]
+                                                       if args.domains else [[-.30, .30], [0.35, .95]]),
+                            target_height_bounds_world_m=[float(np.min(zs)+.15),
+                                                          float(np.max(zs)+.15)])
+        if args.domains:
+            domain_truth.update(target_wall_plane_offset_m=.012,
+                                minimum_target_center_spacing_m=float(
+                                    np.min(np.diff(np.linspace(-.34, .34, count)))))
+        truth_domains.append(domain_truth)
 
     world_doc.write(out/'scene.sdf', encoding='utf-8', xml_declaration=True)
     truth = dict(schema_version=2 if args.domains else 1, seed=args.seed,

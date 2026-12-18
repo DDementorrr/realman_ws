@@ -16,7 +16,6 @@ import time
 
 import cv2
 import numpy as np
-import yaml
 from scipy.spatial.transform import Rotation
 import rclpy
 from rclpy.action import ActionClient
@@ -38,12 +37,16 @@ from shape_msgs.msg import SolidPrimitive
 from rm_ros_interfaces.msg import Movej
 from tf2_ros import Buffer, TransformListener
 from rcl_interfaces.srv import GetParameters
+from simulation_profile import IMAGE_SYNC, PROFILE, PROFILE_PATH, SIM_HOME
 from recorded_depth import add_depth_recording_argument, finish_depth_recording
+from inspection_core.joint_seed_metrics import symmetric_limit_margin_array
+from inspection_core.mobile_geometry import pose_errors
+from inspection_core.perception_geometry import square_marker_object_points
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'src/inspection_pkg'), str(ROOT/'scripts/reachability')]
 from inspection_pkg.capture_artifacts import save_capture_images
-from inspection_pkg.viewpoints import candidate_tiers, marker_axes
+from inspection_core.viewpoints import candidate_tiers, marker_axes
 
 NAMES = [f'joint{i}' for i in range(1, 7)]
 LIMITS = np.array([3.1, 2.268, 2.355, 3.1, 2.233, 6.28])
@@ -79,7 +82,8 @@ def robot_state(q):
 
 
 def errors(actual, target):
-    return float(np.linalg.norm(actual[:3,3]-target[:3,3])), float(Rotation.from_matrix(target[:3,:3]@actual[:3,:3].T).magnitude())
+    # 兼容旧调用名，变换误差的纯计算由共用核心维护。
+    return pose_errors(actual, target)
 
 
 class Inspection:
@@ -128,17 +132,19 @@ class Inspection:
         if abs(float(j.get('xyz').split()[1])+.1668000072)>1e-8: raise RuntimeError('Unexpected d6')
         self.robot_xml = xml
         self.robot_model_sha256 = hashlib.sha256(ET.tostring(xml, encoding='unicode').encode()).hexdigest()
-        self.home = np.array(yaml.safe_load((ROOT/'src/inspection_pkg/config/site_markers_base_provisional.yaml').read_text())['home_joint_state_rad'])
-        # 历史文件只取 Home 关节姿态，不读取码的历史坐标。
+        self.home = np.array(SIM_HOME, dtype=float)
+        if np.any(np.abs(self.home) > LIMITS):
+            raise ValueError('仿真 Home 姿态超出关节限位')
         self.known = {}; self.progress = {}; self.rows = []; self.mode = None; self.stats = {}; self.map = None
         self.motion_seq=0
         self.reset_stats()
         from model import RM65Model
         self.map_data=getattr(args, 'map_data', ROOT/'data/reachability/rm65-controller-d455-f120-20261115')
-        self.map_config=json.loads((ROOT/'config/reachability_rm65_controller_1p5m.json').read_text())
+        self.map_config=json.loads((ROOT/'config/reachability/controller_rm65_1p5m.json').read_text())
         self.model=RM65Model(self.map_config)
         if any(m.startswith('map_') for m in args.modes): self.load_map()
         (self.out/'session.json').write_text(json.dumps(dict(args=vars(args),
+            simulation_profile=dict(PROFILE, source=str(PROFILE_PATH.relative_to(ROOT))),
             task_inputs='live rendered RGB + registered depth + CameraInfo + image-time TF/joints; no scene truth',
             execution='simulation only', tolerances=dict(position_m=POS_TOL,angle_rad=ANG_TOL),
             legacy='sequence/geometry reused; CANFD return replaced by simulation MoveJ; no hardware timing equivalence'),default=plain,indent=2)+'\n')
@@ -192,7 +198,7 @@ class Inspection:
         from model import RM65Model, digest
         from maps import MapQuery
         from run import read_raw
-        cfg=json.loads((ROOT/'config/reachability_rm65_controller_1p5m.json').read_text())
+        cfg=json.loads((ROOT/'config/reachability/controller_rm65_1p5m.json').read_text())
         data=Path(self.map_data)
         manifest=json.loads((data/'manifest.json').read_text())
         if manifest['config'] != {k:v for k,v in cfg.items() if k != 'samples'}:
@@ -229,7 +235,11 @@ class Inspection:
         obj=dict(mode=self.mode,phase=phase,id=mid,wall_time_s=time.time(),**kw)
         line=json.dumps(obj,default=plain,ensure_ascii=False)
         with (self.out/'events.jsonl').open('a') as f: f.write(line+'\n')
-        self.status.publish(String(data=line));print(line,flush=True)
+        print(line,flush=True)
+        # 中断后仍保存原始失败原因，避免在已关闭的 ROS 上下文中发布状态。
+        if not rclpy.ok(context=self.node.context):
+            return
+        self.status.publish(String(data=line))
         markers=[Marker(action=Marker.DELETEALL)]
         for i,(key,obs) in enumerate(sorted(self.known.items())):
             m=Marker();m.header.frame_id='base_link';m.ns='detected';m.id=i;m.type=Marker.SPHERE;m.action=Marker.ADD
@@ -256,30 +266,52 @@ class Inspection:
             self.goal.publish(PoseStamped(header=m.header,pose=pose(T)))
         self.viz.publish(MarkerArray(markers=markers))
 
-    def observe(self, *, survey=False, wait_timeout=10.):
+    def observe(self, *, survey=False, wait_timeout=10., pair_attempts=1):
         stamp=lambda m:m.header.stamp.sec+m.header.stamp.nanosec*1e-9
         previous=stamp(self.rgb[-1]) if self.rgb else -1
         def paired():
-            if self.info is None or not self.rgb or not self.depth: return []
+            if self.info is None or not self.rgb or not self.depth or not self.js:
+                return None
             now=self.node.get_clock().now().nanoseconds/1e9
-            return [m for m in self.rgb if stamp(m)>previous and
-                    -.05 <= now-stamp(m) <= .3 and
-                    self.js and min(abs(stamp(j)-stamp(m)) for j in self.js)<.05 and
-                    min(abs(stamp(d)-stamp(m)) for d in self.depth)<.001]
+            # 先查深度，再从最新关节反馈向前短路查找，避免每次回调遍历千条历史。
+            for m in reversed(self.rgb):
+                t = stamp(m)
+                if t <= previous or not -IMAGE_SYNC['future_tolerance_s'] <= now-t <= IMAGE_SYNC['max_age_s']:
+                    continue
+                if (any(abs(stamp(d)-t) < IMAGE_SYNC['depth_skew_s'] for d in reversed(self.depth))
+                        and any(abs(stamp(j)-t) < IMAGE_SYNC['joint_skew_s'] for j in reversed(self.js))):
+                    return m
+            return None
         # 渲染可能丢帧，从两个队列寻找完整且新鲜的 RGB-D 对，避免等待已丢失帧。
-        self.until(lambda: bool(paired()),wait_timeout)
-        msg=paired()[-1]
+        for attempt in range(1, pair_attempts + 1):
+            try:
+                self.until(lambda: paired() is not None, wait_timeout)
+                msg = paired()
+                break
+            except RuntimeError as exc:
+                if str(exc) != 'feedback/service timeout' or pair_attempts == 1:
+                    raise
+                self.event('rgbd_pair_timeout', attempt=attempt, previous_rgb_s=previous,
+                           now_s=self.node.get_clock().now().nanoseconds/1e9,
+                           rgb_s=[stamp(m) for m in self.rgb],
+                           depth_s=[stamp(d) for d in self.depth],
+                           joint_s=stamp(self.js[-1]) if self.js else None,
+                           camera_info_present=self.info is not None)
+                if attempt == pair_attempts:
+                    raise RuntimeError('rgbd_pair_timeout') from exc
+                if self.rgb:
+                    previous = max(previous, stamp(self.rgb[-1]))
         depth=min(self.depth,key=lambda d:abs(stamp(d)-stamp(msg)))
         self.until(lambda:self.tf.can_transform('base_link','camera_color_optical_frame',Time.from_msg(msg.header.stamp)),3)
         Tbc=matrix(self.tf.lookup_transform('base_link','camera_color_optical_frame',Time.from_msg(msg.header.stamp)).transform)
         try:
-            self.until(lambda: bool(self.js) and min(abs(stamp(j)-stamp(msg)) for j in self.js)<.1,3)
+            self.until(lambda: bool(self.js) and min(abs(stamp(j)-stamp(msg)) for j in self.js) < IMAGE_SYNC['joint_recheck_s'],3)
         except RuntimeError:
             self.event('sync_diagnostic',image_stamp=stamp(msg),joint_stamps=[stamp(j) for j in list(self.js)[::100]],
                        now=self.node.get_clock().now().nanoseconds/1e9)
             raise
         joint=min(self.js,key=lambda j:abs(stamp(j)-stamp(msg)))
-        if abs(stamp(joint)-stamp(msg))>.10: raise RuntimeError('No image-time joint feedback')
+        if abs(stamp(joint)-stamp(msg)) > IMAGE_SYNC['joint_recheck_s']: raise RuntimeError('No image-time joint feedback')
         q=np.array([joint.position[joint.name.index(n)] for n in NAMES])
         bgr=self.bridge.imgmsg_to_cv2(msg,'bgr8');raw_bgr=bgr.copy();z=self.bridge.imgmsg_to_cv2(depth,'passthrough').astype(float)
         if depth.encoding=='16UC1': z*=.001
@@ -294,10 +326,10 @@ class Inspection:
         if ids is not None:
             cv2.aruco.drawDetectedMarkers(bgr,corners,ids)
             for c,mid in zip(corners,ids.flatten()):
-                c=c.reshape(4,2);mid=int(mid);half=.025
+                c=c.reshape(4,2);mid=int(mid)
                 stages = vision_stages[mid] = dict(raw_decoded=True, pnp='solve_failed',
                                                   depth='not_evaluated')
-                obj=np.array([[-half,half,0],[half,half,0],[half,-half,0],[-half,-half,0]],np.float32)
+                obj=square_marker_object_points(.05)
                 ok,rv,tv=cv2.solvePnP(obj,c.astype(np.float32),K,D)
                 if not ok: continue
                 projected,_=cv2.projectPoints(obj,rv,tv,K,D)
@@ -557,7 +589,9 @@ class Inspection:
                 else:
                     tr=None;solutions=self.ik(target,self.seeds(target,current))
                 for q in solutions:
-                    pe,ae=errors(self.fk(q),target);margin=float(np.min(1-np.abs(q)/LIMITS));dq=float(np.max(np.abs(q-current)))
+                    pe,ae=errors(self.fk(q),target)
+                    margin=float(symmetric_limit_margin_array(q,LIMITS))
+                    dq=float(np.max(np.abs(q-current)))
                     if pe>POS_TOL or ae>ANG_TOL or margin<.02 or dq>3.: continue
                     if self.mode=='map_moveit': tr=self.plan(current,self.joints_goal(q),.25)
                     if self.mode in ('moveit_direct','map_moveit'):
@@ -665,7 +699,7 @@ def main():
     p.add_argument('--distance',type=float,default=.55)
     p.add_argument('--budget',type=float,default=45.,help='candidate search seconds per target/refinement')
     p.add_argument('--max-candidates',type=int,default=1500)
-    p.add_argument('--planner-id',default=json.loads((ROOT/'config/inspection_planning.json').read_text())['planner_id'] if (ROOT/'config/inspection_planning.json').exists() else 'RRTConnectkConfigDefault')
+    p.add_argument('--planner-id',default=json.loads((ROOT/'config/planning/inspection_planning.json').read_text())['planner_id'] if (ROOT/'config/planning/inspection_planning.json').exists() else 'RRTConnectkConfigDefault')
     p.add_argument('--speed-percent',type=int,default=15)
     add_depth_recording_argument(p)
     args=p.parse_args()

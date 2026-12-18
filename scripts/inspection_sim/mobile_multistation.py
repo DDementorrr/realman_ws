@@ -1,67 +1,62 @@
-"""多站基线：以视觉观测提名候选，用实际路径验证分配。"""
+"""多站巡检仿真应用：视觉观测生成候选，MoveIt 和仿真地图验证方案。"""
 import time
 
 import numpy as np
 
 from mobile_geometry import path_cost
+from inspection_core.mobile_planning import MobileStationPlanner
+from inspection_core.capture_geometry import compare_camera_feedback
 from run_mobile_inspection import MobileInspection, TARGET_KEEPOUT_MIN
-from run_inspection import errors
-from score_mobile_cases import compare_camera_feedback
+from run_inspection import errors, robot_state, LIMITS
+from moveit_msgs.srv import GetStateValidity
 from visual_recovery_geometry import (ARRIVAL_BUDGET_S, MIN_CENTER_SHIFT_M,
                                       alternate_centers, visibility)
-from inspection_pkg.station_work import StationFeedback, StationMove, StationResult, transfer
-
-
-class GazeboStationBackend:
-    def __init__(self, inspection):
-        self.inspection = inspection
-
-    def travel(self, request, deadline, cancelled):
-        app = self.inspection
-        path = np.asarray(request.path)
-        try:
-            app.drive(path[:, :3], float(path[-1, 3]), deadline=deadline, cancelled=cancelled)
-            # 占地复核会暂时占用单线程回调；不能把其前一帧当成到站交接反馈。
-            stamp_before = app.base_stamp
-            def fresh_base_feedback():
-                source_age = app.node.get_clock().now().nanoseconds / 1e9 - app.base_stamp
-                return app.base_stamp > stamp_before and -.05 <= source_age <= .30
-            app.until(lambda: cancelled() or fresh_base_feedback(),
-                      min(2., max(0., deadline-time.monotonic())))
-            if cancelled():
-                return StationResult('cancelled')
-        except RuntimeError as exc:
-            if cancelled():
-                return StationResult('cancelled', detail=str(exc))
-            if time.monotonic() > deadline:
-                return StationResult('timeout', detail=str(exc))
-            return StationResult('not_at_station', detail=str(exc))
-        # drive 已核对 action、停稳窗口、实测位置和运输碰撞。
-        return StationResult('arrived', StationFeedback(tuple(app.base), app.base_received_wall, True, 'gazebo'))
-
-    def stop(self):
-        # 没有在途目标时不发新轨迹；drive 在中断时直接取消其在途 action。
-        return StationResult('stopped')
-
-
-def nomination_groups(observed):
-    # 邻近目标只用于提名；分配由可见性、逆解和连续路径决定。
-    groups = []
-    pending = set(observed)
-    while pending:
-        group = [min(pending)]
-        pending.remove(group[0])
-        for mid in group:
-            xy = observed[mid]['marker_world'][:2, 3]
-            nearby = sorted(other for other in pending if
-                            np.linalg.norm(observed[other]['marker_world'][:2, 3] - xy) <= .85)
-            group.extend(nearby)
-            pending.difference_update(nearby)
-        groups.append(group)
-    return groups
+from gazebo_station_backend import (GazeboStationBackend, SIM_ARRIVAL_TOLERANCES,
+                                    SIM_FEEDBACK_FRESHNESS_S)
+from inspection_core.execution import StationObservation, execute_station_sequence, execute_station_targets
+from inspection_core.station_work import StationMove, transfer
 
 
 class MultiStationInspection(MobileInspection):
+    """在旧仿真应用上执行候选站位搜索、路径复核和逐段反馈记录。"""
+
+    def audit(self, qs):
+        """在同一规划场景内分批查询轨迹，所有采样点均通过后才放行。"""
+        qs = np.asarray(qs, dtype=float)
+        if (qs.ndim != 2 or not len(qs) or qs.shape[1] != len(LIMITS)
+                or not np.isfinite(qs).all() or np.any(np.abs(qs) > LIMITS)):
+            return False
+        # 保留原 0.04 rad 插值上限，只合并连续段共享的端点。
+        points = [qs[0]]
+        for start, end in zip(qs, qs[1:]):
+            steps = int(np.ceil(np.max(np.abs(end - start)) / .04))
+            if steps:
+                points.extend(np.linspace(start, end, steps + 1)[1:])
+        client = self.clients['valid']
+        started = time.monotonic()
+        next_report = started + 10.
+        # 限制在途的只读请求数。超时、异常或任一点碰撞均不允许执行。
+        for offset in range(0, len(points), 8):
+            pending = []
+            try:
+                for q in points[offset:offset + 8]:
+                    request = GetStateValidity.Request(robot_state=robot_state(q), group_name='rm_group')
+                    pending.append(client.call_async(request))
+                    self.stats['collision_checks'] += 1
+                self.until(lambda: all(future.done() for future in pending), 10.)
+                if not all(future.result().valid for future in pending):
+                    return False
+            finally:
+                for future in pending:
+                    if not future.done():
+                        future.cancel()
+            now = time.monotonic()
+            if now >= next_report:
+                self.event('arm_audit_progress', station=getattr(self, 'station', None),
+                           checked=offset + len(pending), total=len(points), wall_s=now-started)
+                next_report = now + 10.
+        return True
+
     def arm_segment(self, phase, label, start, goal, *, execute=False, required=True):
         # MoveIt 可能拒绝某次采样出的中间关节态。重新求路径，仍逐段审计。
         max_attempts = 3 if execute else 1
@@ -110,86 +105,91 @@ class MultiStationInspection(MobileInspection):
         return path
 
     def plan_multistation(self, start):
+        """用核心管理多站决策，仿真 adapter 按原序逐个查询候选环境。"""
         observed = self.known
-        pending = set(observed)
-        views = {mid: list(self.view_tiers(obs)) for mid, obs in observed.items()}
-        stations = []
+        views = {}
+        for mid, obs in observed.items():
+            views[mid] = list(self.view_tiers(obs))
+            self.event('planning_views_ready', mid, count=len(views[mid]))
+        planner = MobileStationPlanner(
+            observed, start,
+            neighbor_distance_m=float(
+                self.optimization.get("nomination_neighbor_distance_m", 0.85)),
+            station_budget=self.args.station_budget)
+        stations = planner.stations
         self.write('multistation_plan.json', dict(start=start, stations=stations))
-        while pending:
-            self.station = len(stations) + 1
-            groups = nomination_groups({mid: observed[mid] for mid in pending})
-            groups.sort(key=lambda group: min(np.linalg.norm(
-                observed[mid]['marker_world'][:2, 3] - start[:2]) for mid in group))
-            selected = None
-            for group in groups:
+        while True:
+            request = planner.next_request()
+            if request is None:
+                break
+            if request['kind'] == 'rank_sites':
+                group = request['group']
+                self.station = len(stations) + 1
                 self.world.height = float(start[3])
                 self.known = {mid: observed[mid] for mid in group}
                 try:
                     ranked = self.sites(start, {mid: views[mid] for mid in group})
                 finally:
                     self.known = observed
-                best = None
-                for candidate in ranked[:self.args.station_budget]:
-                    site, height = candidate['pose'], float(candidate['height_hint_m'])
-                    distances = {mid: float(np.linalg.norm(site[:2] - obs['marker_world'][:2, 3]))
-                                 for mid, obs in observed.items()}
-                    if min(distances.values()) < TARGET_KEEPOUT_MIN:
-                        continue
-                    path = self.base_leg(start, site, height)
-                    if path is None:
-                        continue
-                    self.sync_scene(site, height)
-                    if not self.valid(self.home):
-                        self.reject('multistation_plan', 'transport_home_in_collision', site=site, height=height)
-                        continue
-                    # 先走提名邻域；也检查其它可能够得着的目标，不把分组当成硬分配。
-                    nearby = sorted((mid for mid in pending if mid not in group and distances[mid] <= 1.5),
-                                    key=distances.get)
-                    order = sorted(group, key=distances.get) + nearby
-                    current = self.home.copy()
-                    arm_views, segments = {}, []
-                    previous = 'transport'
-                    for mid in order:
-                        label = f'station{self.station}:{previous}->{mid}'
-                        tick = time.monotonic()
-                        view, trajectory = self.choose_view(mid, views[mid], site, current,
-                            stage='multistation_plan', current_height=height, fixed_height=True,
-                            station_source=candidate['source'])
-                        segment = self.path_evidence('planning', label, current, trajectory, tick)
-                        if segment is None:
-                            continue
-                        arm_views[mid] = view
-                        segments.append(segment)
-                        current = view['q']
-                        previous = mid
-                    if not arm_views:
-                        continue
-                    retreat = self.arm_segment('planning', f'station{self.station}:{previous}->transport',
-                                               current, self.home)
-                    if retreat is None:
-                        continue
-                    if best is None or len(arm_views) > len(best['target_order']):
-                        best = dict(candidate, index=self.station, base_path=path, base_cost=path_cost(path),
-                                    target_order=list(arm_views), arm_views=arm_views,
-                                    arm_segments=segments + [retreat], transport_q=self.home.copy())
-                    if set(group).issubset(arm_views):
-                        break
-                if best is not None:
-                    selected = best
-                    break
-            if selected is None:
-                raise RuntimeError(f'no_station_with_continuous_path_for_remaining:{sorted(pending)}')
-            stations.append(selected)
-            pending.difference_update(selected['target_order'])
-            start = selected['base_path'][-1]
-            self.write('multistation_plan.json', dict(start=self.report['initial_base_pose'], stations=stations,
-                                                     unassigned_ids=sorted(pending)))
+                self.event('planning_sites_ranked', station=self.station, ids=sorted(group), count=len(ranked))
+                planner.provide_ranked_sites(ranked)
+                continue
+
+            candidate = request['candidate']
+            selected = self._evaluate_multistation_candidate(
+                request['start'], candidate, request['distances'],
+                request['target_order'], views)
+            chosen = planner.provide_candidate_evaluation(selected)
+            if chosen is not None:
+                start = chosen['base_path'][-1]
+                self.write('multistation_plan.json', dict(
+                    start=self.report['initial_base_pose'], stations=stations,
+                    unassigned_ids=sorted(planner.pending)))
         if self.optimization.get('station_visit_order') == 'greedy_trajectory_time':
             from compare_station_orders import order_live_plan
             stations = order_live_plan(self, stations)
             self.write('multistation_plan.json', dict(start=self.report['initial_base_pose'], stations=stations,
                                                      unassigned_ids=[], order_policy='greedy_trajectory_time'))
         return stations
+
+    def _evaluate_multistation_candidate(self, start, candidate, distances, order, views):
+        """按旧顺序执行一个候选的仿真查询，完整成功后返回核心评估数据。"""
+        site, height = candidate['pose'], float(candidate['height_hint_m'])
+        if min(distances.values()) < TARGET_KEEPOUT_MIN:
+            return None
+        path = self.base_leg(start, site, height)
+        if path is None:
+            return None
+        self.sync_scene(site, height)
+        if not self.valid(self.home):
+            self.reject('multistation_plan', 'transport_home_in_collision', site=site, height=height)
+            return None
+
+        current = self.home.copy()
+        arm_views, segments = {}, []
+        previous = 'transport'
+        for mid in order:
+            label = f'station{self.station}:{previous}->{mid}'
+            self.event('planning_target_begin', mid, station=self.station, label=label)
+            tick = time.monotonic()
+            view, trajectory = self.choose_view(
+                mid, views[mid], site, current, stage='multistation_plan',
+                current_height=height, fixed_height=True, station_source=candidate['source'])
+            segment = self.path_evidence('planning', label, current, trajectory, tick)
+            if segment is None:
+                continue
+            arm_views[mid] = view
+            segments.append(segment)
+            current = view['q']
+            previous = mid
+        if not arm_views:
+            return None
+        retreat = self.arm_segment(
+            'planning', f'station{self.station}:{previous}->transport', current, self.home)
+        if retreat is None:
+            return None
+        return dict(base_path=path, arm_views=arm_views,
+                    arm_segments=segments + [retreat], transport_q=self.home.copy())
 
     def probe_target(self, number, mid, previous, scout, actual):
         label = f'station{number}:{previous}->probe_{mid}'
@@ -298,8 +298,8 @@ class MultiStationInspection(MobileInspection):
         return None
 
     def check_recovery_base(self, mid, actual):
-        if (time.monotonic() - self.base_received_wall >= .5
-                or not np.all(np.abs(self.base - actual) < [.006, .006, .012, .006])):
+        if (time.monotonic() - self.base_received_wall >= SIM_FEEDBACK_FRESHNESS_S
+                or not np.all(np.abs(self.base - actual) < SIM_ARRIVAL_TOLERANCES)):
             raise RuntimeError(f'base_feedback_not_stable_during_recovery:{mid}')
 
     def capture_target(self, number, mid, previous, measured, measurement_stamp, actual, record):
@@ -320,7 +320,7 @@ class MultiStationInspection(MobileInspection):
             capture_started = time.monotonic()
             for _ in range(3):
                 found, frame = self.observation()
-                if not np.all(np.abs(self.base-actual) < [.006, .006, .012, .006]):
+                if not np.all(np.abs(self.base-actual) < SIM_ARRIVAL_TOLERANCES):
                     raise RuntimeError(f'base_moved_during_capture:{mid}')
                 if mid in found and compare_camera_feedback(final, {'observation': found[mid]})[0]:
                     self.event('station_capture_window', mid, station=number, attempt=attempt, passed=True,
@@ -353,7 +353,9 @@ class MultiStationInspection(MobileInspection):
         request = StationMove(number, tuple(tuple(map(float, point)) for point in path))
         self.event('station_departure_requested', station=number, world_path=request.path, frame=request.frame)
         result = transfer(request, GazeboStationBackend(self), transport_ready=self.arrived_home(),
-                          clock=time.monotonic, timeout=180.)
+                          clock=time.monotonic, timeout=180.,
+                          freshness_s=SIM_FEEDBACK_FRESHNESS_S,
+                          tolerances=SIM_ARRIVAL_TOLERANCES)
         self.event('station_base_result', station=number, state=result.state, detail=result.detail,
                    measured_pose=result.feedback.pose if result.feedback else None)
         if result.state != 'arrived':
@@ -373,64 +375,49 @@ class MultiStationInspection(MobileInspection):
         self.write(f'station{number:02d}_arrival_pnp.json', dict(stamp=frame['stamp_s'], observations=fresh))
         record.update(arrival_observed_remaining=sorted(remaining & fresh.keys()),
                       arrival_scan_wall_s=time.monotonic() - tick)
-        previous = 'arrival_scan'
-        for mid in station['target_order']:
-            record.update(stage='target_confirmation', active_target=mid)
-            tick = time.monotonic()
-            scout = station['arm_views'][mid]
-            if mid not in fresh:
-                record['stage'] = 'arrival_probe'
-                fresh, frame = self.probe_target(number, mid, previous, scout, actual)
-                previous = f'probe_{mid}'
-            measured = fresh[mid]
+
+        def probe(mid, previous, scout):
+            found, sample = self.probe_target(number, mid, previous, scout, actual)
+            return StationObservation(found, sample['stamp_s'], sample)
+
+        def save_measurement(mid, observation):
+            measured = observation.targets[mid]
             drift, _ = errors(measured['marker_world'], self.known[mid]['marker_world'])
-            if drift > .10 or not np.all(np.abs(self.base-actual) < [.006, .006, .012, .006]):
+            if drift > .10 or not np.all(np.abs(self.base-actual) < SIM_ARRIVAL_TOLERANCES):
                 raise RuntimeError(f'arrival_remeasurement_inconsistent:{mid}')
-            self.save_frame(self.out/f'id{mid}_remeasure', frame, measured)
-            measurement_stamp = frame['stamp_s']
-            final, fresh, frame = self.capture_target(
-                number, mid, previous, measured, measurement_stamp, actual, record)
+            self.save_frame(self.out/f'id{mid}_remeasure', observation.frame, measured)
+            return drift
+
+        def capture(mid, previous, observation, drift):
+            final, found, sample = self.capture_target(
+                number, mid, previous, observation.targets[mid], observation.stamp_s, actual, record)
             self.write(f'id{mid}_confirmed_view.json', dict(final, base_pose=actual,
-                       measurement_stamp_s=measurement_stamp, marker_displacement_m=drift))
-            self.save_frame(self.out/f'id{mid}_photo', frame, fresh[mid])
-            self.report['photos'].append(mid)
-            self.event('photo_saved', mid, station=number, stamp_s=frame['stamp_s'],
+                       measurement_stamp_s=observation.stamp_s, marker_displacement_m=drift))
+            self.save_frame(self.out/f'id{mid}_photo', sample, found[mid])
+            return StationObservation(found, sample['stamp_s'], sample), final
+
+        def photo_saved(mid, stamp_s, final):
+            self.event('photo_saved', mid, station=number, stamp_s=stamp_s,
                        camera=final['camera_base'], q=final['q'])
-            remaining.remove(mid)
-            record['photos'].append(dict(id=mid, stamp_s=frame['stamp_s'], wall_s=time.monotonic()-tick))
-            self.write('multistation_execution.json', self.report['stations'])
-            previous = mid
-        record['stage'] = 'retreat'
-        self.arm_segment('execution', f'station{number}:{previous}->transport', self.q(), self.home, execute=True)
-        record['stage'] = 'complete'
+
+        def retreat(previous):
+            self.arm_segment('execution', f'station{number}:{previous}->transport',
+                             self.q(), self.home, execute=True)
+
+        execute_station_targets(
+            station['target_order'], station['arm_views'], StationObservation(fresh, frame['stamp_s'], frame),
+            record, remaining, self.report['photos'], probe=probe, save_measurement=save_measurement,
+            capture=capture, photo_saved=photo_saved,
+            write_execution=lambda: self.write('multistation_execution.json', self.report['stations']),
+            retreat=retreat, clock=time.monotonic)
 
     def run_stations(self, start):
-        self.report.update(initial_base_pose=start, planning_passed=False, stations=[],
-                           failure_stage='task_planning')
-        tick = time.monotonic()
-        try:
-            stations = self.plan_multistation(start)
-        finally:
-            self.report['task_planning_wall_s'] = time.monotonic() - tick
-        self.report.update(planning_passed=True, planned_station_count=len(stations), failure_stage='execution')
-        remaining = set(self.known)
-        for station in stations:
-            record = dict(index=station['index'], target_order=station['target_order'], stage='base_drive', photos=[])
-            self.report['stations'].append(record)
-            tick = time.monotonic()
-            try:
-                self.execute_station(station, record, remaining)
-            finally:
-                record['wall_s'] = time.monotonic() - tick
-                self.report['remaining_ids'] = sorted(remaining)
-                self.write('multistation_execution.json', self.report['stations'])
-        distinct = []
-        for record in self.report['stations']:
-            xy = record['actual_pose'][:2]
-            if all(np.linalg.norm(xy - old) > .02 for old in distinct):
-                distinct.append(xy)
-        self.report['actual_distinct_station_count'] = len(distinct)
-        if len(distinct) < 2:
-            self.report['failure_stage'] = 'multistation_acceptance'
-            raise RuntimeError('fewer_than_two_distinct_actual_stations')
-        self.report['failure_stage'] = None
+        # 任务级顺序和报告归核心管理，规划、站点动作、存盘和时间仍由仿真注入。
+        execute_station_sequence(
+            start, self.known, self.report,
+            plan_stations=self.plan_multistation,
+            execute_station=self.execute_station,
+            write_execution=lambda stations: self.write('multistation_execution.json', stations),
+            clock=time.monotonic,
+            minimum_station_count=2,
+            minimum_station_separation_m=.02)

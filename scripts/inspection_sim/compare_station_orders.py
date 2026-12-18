@@ -6,49 +6,19 @@ import os
 from pathlib import Path
 import time
 
-
-def route(pending, home, goals, edge, *, time_first, initial=None):
-    """候选点和驻站高度固定；每次都从真实前一构型重建下一段。"""
-    pending = list(pending)
-    current = home if initial is None else initial
-    segments = []
-    visited = []
-    while pending:
-        choices = []
-        for target in pending if time_first else pending[:1]:
-            segment = edge(current, goals[target], target)
-            if segment is not None:
-                choices.append((segment['duration_s'], target, segment))
-        if not choices:
-            return dict(accepted=False, order=visited, unassigned=pending, arm_segments=segments)
-        _, target, segment = min(choices,key=lambda item:(item[0],item[1]))
-        segment['from'] = visited[-1] if visited else 'transport'
-        segment['to'] = target
-        segments.append(segment)
-        visited.append(target)
-        pending.remove(target)
-        current = goals[target]
-    retreat = edge(current, home, None)
-    if retreat is None:
-        return dict(accepted=False, order=visited, unassigned=[], arm_segments=segments, reason='retreat')
-    retreat.update({'from':visited[-1], 'to':'transport'})
-    segments.append(retreat)
-    return dict(accepted=True, order=visited, unassigned=[], arm_segments=segments,
-                predicted_arm_s=sum(s['duration_s'] for s in segments))
-
-
 def check_order_edge(app, views, start, goal, target):
     """对固定站、固定高度和候选构型重查真正相邻的一段。"""
     import numpy as np
+    from inspection_core.view_search import view_joint_metrics
     from run_inspection import LIMITS
-    from replay_ordering_decision_requests import DELTA_LIMITS, MARGIN_LIMITS
+    from simulation_profile import VIEW_JOINT_GATES
 
     tick=time.monotonic()
     result=dict(accepted=False, start=start, goal=goal, target=target)
     if target is not None:
         tier=views[target]['degradation_stage']
-        if (np.max(np.abs(goal-start)) > DELTA_LIMITS[tier] or
-                np.min(1. - np.abs(goal)/LIMITS) < MARGIN_LIMITS[tier]):
+        _, _, outside_gate = view_joint_metrics(goal, start, VIEW_JOINT_GATES[tier], joint_limits=LIMITS)
+        if outside_gate:
             return dict(result, reason='view_degradation_limit', wall_s=time.monotonic()-tick)
     trajectory=app.plan(start,app.joints_goal(goal),5.)
     qs=None if trajectory is None else app.trajectory_q(trajectory)
@@ -63,6 +33,7 @@ def check_order_edge(app, views, start, goal, target):
 def order_live_plan(app, stations):
     """只改站内目标顺序；在线到站后仍按实测关节和 RGB-D 重选/重查。"""
     import numpy as np
+    from inspection_core.station_order import route
 
     reordered=[]
     evidence=[]
@@ -114,6 +85,7 @@ def main():
     from run_inspection import Inspection, plain
     from run_mobile_inspection import MobileInspection
     from replay_ordering_decision_requests import Replay
+    from simulation_profile import VIEW_SEARCH
     from types import SimpleNamespace
     from audit_station_cost import base_reference_duration
 
@@ -155,7 +127,8 @@ def main():
                     row[mode]=route(station['target_order'],home,goals,edge,time_first=mode=='time_first')
                 result.append(row)
                 print(f"station {k+1}: {row['baseline']['order']} -> {row['time_first']['order']}",flush=True)
-        value=dict(model=app.model_sha256,source=str(args.station_plan),collision_map=str(args.collision_map),
+        value=dict(view_search=VIEW_SEARCH, model=app.model_sha256,
+                   source=str(args.station_plan),collision_map=str(args.collision_map),
                    stations=result,scope='fixed visual joint targets, continuous paths; no execution',
                    different=any(s['baseline']['order']!=s['time_first']['order'] for s in result),
                    audited=bool(result) and all(s['baseline']['accepted'] and s['time_first']['accepted'] for s in result))

@@ -56,10 +56,10 @@ def main():
         app.ik_solution_cache = {}
         app.args = SimpleNamespace(max_views=150, view_budget=12., planner_id=app.planner_id, speed_percent=40)
         app.reasons = defaultdict(int)
-        cfg = json.loads((ROOT/'config/reachability_rm65_controller_1p5m.json').read_text())
+        cfg = json.loads((ROOT/'config/reachability/controller_rm65_1p5m.json').read_text())
         app.model = RM65Model(cfg)
         maps = {name:load_map(path,cfg,app.model) for name,path in MAPS.items()}
-        app.optimization = json.loads((ROOT/'config/mobile_ik_baseline.json').read_text())
+        app.optimization = json.loads((ROOT/'config/experiments/simulation/mobile_ik_baseline.json').read_text())
         input_runs = {}
         outcomes = []
         with (args.output/'results.jsonl').open('x') as output:

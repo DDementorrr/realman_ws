@@ -1,45 +1,31 @@
-"""单站位巡检的平面底盘、视线和 RM4D 几何。"""
+"""Gazebo 多站流程的平面底盘、碰撞图、视线和 RM4D 几何。"""
 from heapq import heappop, heappush
 from itertools import product
 
 import numpy as np
+from inspection_core.costs import path_cost
+from simulation_profile import STATION_SEARCH
+from inspection_core.mobile_geometry import (planar_base_transform as base_tf,
+                                             rotation_2d as rot,
+                                             wrap_angle as angle)
+from inspection_core.rm4d_candidates import forward_hits, inverse_xy
 
 
+# 以下尺寸和采样步长属于当前仿真底盘模型，不作为通用核心或实机标定值。
 LIMIT = 3.2
 FOOTPRINT = np.array([.75, .45])
-NAV_MARGIN = .025
-
-
-def angle(value):
-    return (value + np.pi) % (2*np.pi) - np.pi
-
-
-def rot(yaw):
-    cosine, sine = np.cos(yaw), np.sin(yaw)
-    return np.array([[cosine, -sine], [sine, cosine]])
-
-
-def base_tf(site, height):
-    result = np.eye(4)
-    result[:2, :2] = rot(site[2])
-    result[:3, 3] = [site[0], site[1], height]
-    return result
-
-
-def path_cost(path):
-    path = np.asarray(path)
-    delta = np.diff(path, axis=0)
-    return dict(xy_m=float(np.linalg.norm(delta[:, :2], axis=1).sum()),
-                yaw_rad=float(np.abs(delta[:, 2]).sum()),
-                height_m=float(np.abs(delta[:, 3]).sum()) if path.shape[1] > 3 else 0.)
+NAV_MARGIN = STATION_SEARCH['navigation_margin_m']
 
 
 def corners(marker):
+    """生成边长 5 cm 的方形标记四角，供图像视线和遮挡检查。"""
     offsets = np.array(list(product([-.025, .025], repeat=2)))
     return marker[:3, 3] + offsets @ marker[:3, :2].T
 
 
 class CollisionMap:
+    """仿真用二维底盘占地和机械臂运输包络碰撞图。"""
+
     def __init__(self, boxes, height, transport_spheres=()):
         self.boxes = [(box, np.asarray(box['center']), np.asarray(box['size'])/2, rot(box['yaw']))
                       for box in boxes]
@@ -54,6 +40,7 @@ class CollisionMap:
             return 'joint_bounds'
         for box, center, extent, axes in self.boxes:
             offset = site[:2] - center[:2]
+            # 两个旋转矩形分别沿自身坐标轴做分离轴检测。
             relative = np.abs(basis.T @ axes)
             if (center[2]-extent[2] <= height and center[2]+extent[2] >= 0 and
                     np.all(np.abs(offset @ basis) <= half + relative @ extent[:2]) and
@@ -74,6 +61,7 @@ class CollisionMap:
         def free(fraction):
             point = start+fraction*delta
             return not self.occupied(point[:3], point[3] if len(point) > 3 else None)
+        # 按最多约 3.5 cm 的平移采样，并把偏航折算为采样密度。
         return all(free(fraction)
                    for fraction in np.linspace(0., 1., int(np.ceil(travel/.035))+2))
 
@@ -95,6 +83,7 @@ class CollisionMap:
     def translation(self, start, goal):
         if self.segment_free(start, goal):
             return np.array([start, goal])
+        # 直线受阻时用 18 cm 网格做 A*，返回后再做线段简化和细采样复核。
         grid = .18
         offsets = [offset for offset in product((-1, 0, 1), repeat=2) if any(offset)]
         queue = [(0., 0., (0, 0))]
@@ -133,7 +122,8 @@ class CollisionMap:
                 heappush(queue, (next_cost+np.linalg.norm(destination[:2]-goal[:2]), next_cost, neighbor))
         return None
 
-    def visible(self, marker, camera, intrinsics, shape):
+    def visible(self, marker, camera, intrinsics, shape, *, occlusions=None):
+        """检查标记是否在相机前方、图像范围内且没有被场景盒遮挡。"""
         points = corners(marker)
         local = (points-camera[:3, 3]) @ camera[:3, :3]
         if np.any(local[:, 2] <= .03) or np.any(local[:, 2] >= 3.):
@@ -144,6 +134,16 @@ class CollisionMap:
             return 'camera_fov'
         if np.dot(camera[:3, 3]-marker[:3, 3], marker[:3, 2]) <= 0:
             return 'marker_backface'
+        # 同一轮视点枚举中，滚转和光轴偏移会改变投影，但不改变光心到四角的线段。
+        # 仅复用静态盒遮挡结果，视场、深度和正反面仍按每个姿态检查。
+        if occlusions is None:
+            return self._occlusion(camera, points)
+        key = (points.tobytes(), camera[:3, 3].tobytes())
+        if key not in occlusions:
+            occlusions[key] = self._occlusion(camera, points)
+        return occlusions[key]
+
+    def _occlusion(self, camera, points):
         for box, center, extent, basis in self.boxes:
             start = camera[:3, 3]-center
             start[:2] = start[:2] @ basis
@@ -162,37 +162,3 @@ class CollisionMap:
                 if low <= high:
                     return 'occlusion:' + box['name']
         return None
-
-
-def inverse_xy(reduction, flange, height):
-    adjusted = flange.copy()
-    adjusted[2, 3] -= height
-    try:
-        z_idx, theta_idx, _, _ = reduction.get_indices_for_ee_pose(
-            np.block([[adjusted[:3, :3], np.array([[0.], [0.], [adjusted[2, 3]]])], [adjusted[3:]]]))
-    except IndexError:
-        return np.empty((0, 2))
-    indices = np.argwhere(reduction.map[z_idx, theta_idx])
-    canonical = reduction.xy_limits[0] + (indices+.5)*reduction.voxel_res
-    axis = flange[:2, 2]
-    return canonical @ rot(np.arctan2(axis[1], axis[0])).T + flange[:2, 3]
-
-
-def forward_hits(reduction, flanges):
-    pos = flanges[..., :3, 3]
-    axis = flanges[..., :3, 2]
-    yaw = np.arctan2(axis[..., 1], axis[..., 0])
-    yaw = np.where(np.linalg.norm(axis[..., :2], axis=-1) > 1e-8, yaw,
-                   np.arctan2(pos[..., 1], pos[..., 0]))
-    cosine, sine = np.cos(yaw), np.sin(yaw)
-    scaled_xy = np.stack((-cosine*pos[..., 0]-sine*pos[..., 1],
-                          sine*pos[..., 0]-cosine*pos[..., 1]), axis=-1)
-    xy = np.floor((scaled_xy-reduction.xy_limits[0])/reduction.voxel_res).astype(int)
-    z_idx = np.floor((pos[..., 2]-reduction.z_limits[0])/reduction.voxel_res).astype(int)
-    theta = np.minimum(reduction.n_bins_theta-1,
-                       (np.arccos(np.clip(axis[..., 2], -1, 1))/reduction.theta_res).astype(int))
-    size = reduction.map.shape
-    valid = (z_idx >= 0) & (z_idx < size[0]) & np.all((xy >= 0) & (xy < size[2]), axis=-1)
-    hits = np.zeros(valid.shape, dtype=bool)
-    hits[valid] = reduction.map[z_idx[valid], theta[valid], xy[..., 0][valid], xy[..., 1][valid]]
-    return hits

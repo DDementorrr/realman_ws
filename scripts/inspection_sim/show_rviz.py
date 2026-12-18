@@ -32,7 +32,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='inspection-rviz-') as temp:
         config=Path(temp)/'parameters.yaml'
         config.write_text(yaml.safe_dump({'/**':{'ros__parameters':values}}))
-        subprocess.run(['rviz2','-d',str(root/'config/inspection_sim.rviz'),
+        subprocess.run(['rviz2','-d',str(root/'config/visualization/inspection_sim.rviz'),
                         '--ros-args','--params-file',str(config)],check=True)
 
 

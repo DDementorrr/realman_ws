@@ -16,6 +16,7 @@ from diagnose_mobile_visibility import origin_observations, read
 from mobile_geometry import CollisionMap
 from replay_ordering_decision_requests import Replay
 from run_inspection import Inspection, ROOT, plain
+from simulation_profile import SIM_ARRIVAL_TOLERANCES
 from run_mobile_inspection import MobileInspection, transport_spheres
 from replay_logged_candidate_targets import load_map
 from model import RM65Model
@@ -57,7 +58,7 @@ def inputs(run, rejected_path, mid):
     world_from_base = np.asarray(frame['world_from_base_at_image'])
     actual = np.r_[world_from_base[:2, 3], np.arctan2(world_from_base[1, 0], world_from_base[0, 0]),
                    world_from_base[2, 3]]
-    if np.any(np.abs(actual - station['actual_pose']) >= [.006, .006, .012, .006]):
+    if np.any(np.abs(actual - station['actual_pose']) >= SIM_ARRIVAL_TOLERANCES):
         raise ValueError('image-time TF and measured station arrival disagree')
     camera = world_from_base @ np.asarray(frame['Tbc'])
     shape = frame.get('image_shape')
@@ -132,7 +133,7 @@ def main():
             os.environ.get('ROS_LOCALHOST_ONLY')) != ('simulation', '86', '1'):
         raise RuntimeError('Requires localhost-only MoveIt simulation domain 86')
     args.output.mkdir()
-    cfg = read(ROOT/'config/reachability_rm65_controller_1p5m.json')
+    cfg = read(ROOT/'config/reachability/controller_rm65_1p5m.json')
     rclpy.init()
     app = None
     try:
@@ -144,7 +145,7 @@ def main():
         app.capture_candidate_pool = False
         app.map_seed_cache = None
         app.ik_solution_cache = {}
-        app.optimization = read(ROOT/'config/mobile_ik_baseline.json')
+        app.optimization = read(ROOT/'config/experiments/simulation/mobile_ik_baseline.json')
         app.staged_ik = False
         app.map = load_map(ROOT/'data/reachability/mobile-rm65-20261118', cfg, RM65Model(cfg))
         app.model = app.map.model

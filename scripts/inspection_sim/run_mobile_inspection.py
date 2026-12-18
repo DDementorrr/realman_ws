@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 """Gazebo 单站位巡检：原点识别、站位验证、底盘到站、D455 复测和逐点拍照。"""
 import argparse
-import gzip
 import hashlib
 from collections import Counter
 import json
-import random
 from pathlib import Path
 import time
-import subprocess
 from collections import deque
 
 import numpy as np
@@ -23,23 +20,58 @@ from shape_msgs.msg import SolidPrimitive
 from tf2_ros import TransformBroadcaster
 from trajectory_msgs.msg import JointTrajectoryPoint
 
-from seed_batches import seed_batches
+# 保留脚本旧入口供旧回放工具导入。
+from inspection_core.seed_batches import seed_batches
+from simulation_profile import (BASE_HEIGHT_OFFSET, IMAGE_SYNC, MODEL_HEIGHT_MAX,
+                                SIM_ARRIVAL_TOLERANCES, SIM_DEPARTURE_TOLERANCES,
+                                STATION_SEARCH, VIEW_JOINT_GATES, VIEW_SEARCH)
 from recorded_depth import add_depth_recording_argument, finish_depth_recording
-from mobile_geometry import CollisionMap, FOOTPRINT, angle, base_tf, forward_hits, inverse_xy, path_cost, rot
+from mobile_geometry import CollisionMap, FOOTPRINT, base_tf, forward_hits, inverse_xy, path_cost, rot
 from run_inspection import Inspection, LIMITS, NAMES, ROOT, candidate_tiers, errors, matrix, plain, pose
-from inspection_pkg.viewpoints import CAMERA_ROLL_DEG, rolled_camera_pose
+from inspection_core.candidate_ranking import match_current_view, roll_group_samples
+from inspection_core.joint_seed_metrics import (limit_margin, normalize_seed, seed_score,
+                                                singularity_penalty)
+from inspection_core.mobile_candidates import (
+    geometric_fallback_candidates,
+    station_pose_candidates,
+)
+from inspection_core.mobile_planning import (
+    rank_roll_candidates,
+    rank_station_candidates_from_evidence,
+    station_map_query_requests,
+)
+# 保留原候选池只读函数导入路径。实验执行器在调用时加载。
+from candidate_pool import (file_sha256, iter_json_array, pool_header, pool_open,
+                            select_fixed_pool_candidates)
+from candidate_pool_writer import freeze_candidate, record_generation_event, write_candidate_pool
+from mobile_experiment_report import (
+    candidate_pipeline_counts,
+    experiment_metadata,
+    ik_request_summary,
+    measured_motion,
+)
+from inspection_core.candidate_ranking import candidate_sort_key
+from inspection_core.viewpoints import CAMERA_ROLL_DEG
+
+from inspection_core.view_search import (
+    ViewSearchBudget,
+    preview_roll_groups,
+    roll_search_order,
+    view_joint_metrics,
+    view_seed_sources,
+    view_solution_cost,
+)
 
 
 BASE_NAMES = ['inspection_base_x', 'inspection_base_y', 'inspection_base_yaw', 'inspection_base_z']
-BASE_HEIGHT_OFFSET = 0.10
-BASE_HEIGHT_MIN = 0.30
-BASE_HEIGHT_MAX = 0.50
-BASE_HEIGHT_STEP = 0.05
+BASE_HEIGHT_MIN = STATION_SEARCH['height_min_m']
+BASE_HEIGHT_MAX = STATION_SEARCH['height_max_m']
+BASE_HEIGHT_STEP = STATION_SEARCH['height_step_m']
 # 站位到目标中心沿平均法线的间距范围，兼顾机械臂前伸与视点可达性。
-STATION_GAP_MIN = 0.60
-STATION_GAP_MAX = 1.00
+STATION_GAP_MIN = STATION_SEARCH['gap_min_m']
+STATION_GAP_MAX = STATION_SEARCH['gap_max_m']
 # 底盘中心与任一标记保持水平安全间距，避免目标落入底盘占地。
-TARGET_KEEPOUT_MIN = 0.50
+TARGET_KEEPOUT_MIN = STATION_SEARCH['target_keepout_m']
 
 
 def transport_spheres(model, joints):
@@ -59,110 +91,6 @@ def transport_spheres(model, joints):
             center = (vertices.min(axis=0)+vertices.max(axis=0))/2
             radius = np.linalg.norm(vertices-center, axis=1).max()
         yield ((frames[owner] @ origin @ np.r_[center, 1.])[:3], float(radius))
-
-
-def pool_open(path):
-    opener = gzip.open if str(path).endswith('.gz') else open
-    return opener(path, 'rt', encoding='utf-8')
-
-
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with open(path, 'rb') as stream:
-        for chunk in iter(lambda: stream.read(1024*1024), b''):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def pool_header(path):
-    """读取首个大数组之前的元数据，兼容原始未压缩记录。"""
-    with pool_open(path) as stream:
-        header = []
-        for line in stream:
-            if line.lstrip().startswith('"generation_events"'):
-                return json.loads(''.join(header).rstrip().rstrip(',') + '}')
-            header.append(line)
-    raise ValueError('冻结池缺少 generation_events')
-
-
-def iter_json_array(path, key):
-    """逐对象读取 JSON 数组，避免把大型冻结池整体载入内存。"""
-    decoder = json.JSONDecoder()
-    with pool_open(path) as stream:
-        prefix = f'"{key}": ['
-        for line in stream:
-            if prefix in line:
-                buffer = line.split('[', 1)[1]
-                break
-        else:
-            raise ValueError(f'JSON 中未找到数组：{key}')
-
-        offset = 0
-        while True:
-            while offset < len(buffer) and buffer[offset] in ' \t\n\r,':
-                offset += 1
-            if offset < len(buffer) and buffer[offset] == ']':
-                return
-            if offset == len(buffer):
-                buffer = stream.read(1024 * 1024)
-                offset = 0
-                if not buffer:
-                    raise ValueError(f'JSON 数组未闭合：{key}')
-                continue
-            try:
-                value, end = decoder.raw_decode(buffer, offset)
-            except json.JSONDecodeError:
-                chunk = stream.read(1024 * 1024)
-                if not chunk:
-                    raise
-                buffer = buffer[offset:] + chunk
-                offset = 0
-                continue
-            yield value
-            offset = end
-
-
-def candidate_sort_key(candidate, map_name=None):
-    geometry_score = float(candidate['geometry_score'])
-    candidate_id = candidate['candidate_id']
-    if map_name is None:
-        return geometry_score, candidate_id
-    return not bool(candidate[f'{map_name}_hit']), geometry_score, candidate_id
-
-
-def select_fixed_pool_candidates(pool_path, station, top_k, target_id=None):
-    """同一冻结池下为排序/Seed 消融选固定 K，map miss 不删除候选。"""
-    strategies = {
-        'G': None, 'B-old': 'old_map', 'B-new': 'new_map',
-        'S-old': None, 'S-new': None,
-        'BS-old': 'old_map', 'BS-new': 'new_map',
-    }
-    selected = {name: {} for name in strategies}
-    counts = Counter()
-    seen = set()
-    for candidate in iter_json_array(pool_path, 'candidates'):
-        if candidate.get('stage') != 'station_view' or int(candidate['station']) != station:
-            continue
-        if target_id is not None and int(candidate['marker_id']) != target_id:
-            continue
-        if str(candidate.get('candidate_status', '')).startswith('rejected:'):
-            continue
-        candidate_id = candidate['candidate_id']
-        if candidate_id in seen:
-            continue
-        seen.add(candidate_id)
-        group = (int(candidate['marker_id']), int(candidate['degradation_stage']))
-        counts[group] += 1
-        for strategy, map_name in strategies.items():
-            rows = selected[strategy].setdefault(group, [])
-            rows.append(candidate)
-            # S 只替换 Seed，候选顺序和 G 完全一致。
-            order_map = None if strategy in ('S-old', 'S-new') else map_name
-            rows.sort(key=lambda row: candidate_sort_key(row, order_map))
-            del rows[top_k:]
-    return selected, dict(candidate_count=sum(counts.values()),
-                          candidate_groups={f'{marker}:{stage}': count
-                                            for (marker, stage), count in sorted(counts.items())})
 
 
 class MobileInspection(Inspection):
@@ -256,38 +184,11 @@ class MobileInspection(Inspection):
             for name, path in paths.items()}
 
     def capture_candidate(self, candidate):
-        """冻结一次实际生成的视点候选；缓存命中只作排序线索，不作可达结论。"""
-        stable_fields = dict(
-            stage=candidate['stage'], tier=int(candidate['tier']),
-            marker_id=int(candidate['marker_id']),
-            station_pose=np.round(candidate['station_pose'], 6).tolist(),
-            base_height_m=round(float(candidate['base_height_m']), 6),
-            degradation_stage=int(candidate['degradation_stage']),
-            camera_roll_deg=round(float(candidate['camera_roll_deg']), 6),
-            camera_world=np.round(candidate['camera_world'], 6).tolist(),
-            tcp_target_pose=np.round(candidate['tcp_target_pose'], 6).tolist(),
-        )
-        canonical = json.dumps(stable_fields, sort_keys=True, separators=(',', ':'))
-        candidate_id = hashlib.sha256(canonical.encode()).hexdigest()[:20]
-        frozen = dict(candidate_id=candidate_id, **candidate)
-        for name, reduction in self.candidate_map_reductions.items():
-            target = np.asarray(candidate['tcp_target_pose'], dtype=float)
-            try:
-                key = reduction.get_indices_for_ee_pose(target)
-                frozen[f'{name}_hit'] = bool(reduction.map[key])
-            except IndexError:
-                frozen[f'{name}_hit'] = False
-        # 同一阶段重复生成的相同候选按 ID 去重。
-        self.candidate_pool.setdefault(candidate_id, frozen)
-        return candidate_id
+        return freeze_candidate(candidate, self.candidate_map_reductions, self.candidate_pool)
 
     def capture_generation_event(self, event, stable_key):
-        """重复站位搜索可能复用同一批观测；只保存一次相同的生成输入。"""
-        key = json.dumps(stable_key, sort_keys=True, separators=(',', ':'))
-        if key in self.candidate_generation_keys:
-            return
-        self.candidate_generation_keys.add(key)
-        self.candidate_generation.append(event)
+        record_generation_event(event, stable_key, self.candidate_generation_keys,
+                                self.candidate_generation)
 
     def reject(self, stage, reason, **details):
         self.reasons[stage + ':' + reason] += 1
@@ -295,14 +196,9 @@ class MobileInspection(Inspection):
             stream.write(json.dumps(dict(stage=stage, reason=reason, **details), default=plain)+'\n')
 
     @staticmethod
+    @staticmethod
     def roll_group_samples(views, group_count):
-        groups = {}
-        for view in views:
-            groups.setdefault(int(view['tier']), []).append(view)
-        samples = []
-        for tier in sorted(groups)[:group_count]:
-            samples.extend(groups[tier])
-        return samples
+        return roll_group_samples(views, group_count)
 
     def on_joints(self, message):
         super().on_joints(message)
@@ -364,7 +260,10 @@ class MobileInspection(Inspection):
             raise RuntimeError('planning_scene_sync_failed')
 
     def observation(self, *, survey=False, wait_timeout=10.):
-        found, frame = self.observe(survey=survey, wait_timeout=wait_timeout)
+        # 只在多站静止观测时允许再次等新帧。动态扫描和带截止时间的恢复沿用原预算。
+        retry = self.args.multi_station and not survey and not hasattr(self, 'recovery_deadline')
+        found, frame = self.observe(survey=survey, wait_timeout=wait_timeout,
+                                    pair_attempts=IMAGE_SYNC['stationary_pair_attempts'] if retry else 1)
         stamp = Time(nanoseconds=round(frame['stamp_s']*1e9))
         self.until(lambda: self.tf.can_transform('world', 'base_link', stamp), 3)
         wtb = matrix(self.tf.lookup_transform('world', 'base_link', stamp).transform)
@@ -608,6 +507,8 @@ class MobileInspection(Inspection):
 
     def view_tiers(self, obs):
         marker = obs['marker_world']
+        # 缓存只属于当前目标的这一轮观测，到站复测后重新计算。
+        occlusions = {}
         phases = ((0, (0.,)), (1, (0.,)),
                   (2, (0., 2., 5., 10., 20., 30.)))
         tier_index = 0
@@ -620,7 +521,8 @@ class MobileInspection(Inspection):
                                 degradation_reason=('ideal' if stage == 0 else
                                                      'relaxed_joint_margin' if stage == 1 else
                                                      'optical_axis_offset'))
-                    reason = self.world.visible(marker, view['camera'], self.intrinsics, self.shape)
+                    reason = self.world.visible(marker, view['camera'], self.intrinsics, self.shape,
+                                                occlusions=occlusions)
                     if reason:
                         self.reject('view_geometry', reason, id=obs['id'], view=view)
                     else:
@@ -681,18 +583,17 @@ class MobileInspection(Inspection):
                                 degradation_stage=int(view['degradation_stage']),
                                 tier=int(view['tier']), roll_deg=round(float(view['roll_deg']), 6),
                                 camera_world=np.round(view['camera'], 6).tolist()))
-        for offset in (-.24, -.12, 0., .12, .24):
-            for gap in (.70, .78, .86, .94, 1.00):
-                xy = center + gap*normal + offset*tangent
-                sites_xy.setdefault(tuple(np.round(xy/.05).astype(int)), (xy, 'geometric_fallback'))
-                if self.capture_candidate_pool:
-                    geometric_event = dict(
-                        kind='geometric_query', source='geometric_fallback',
-                        center_xy=center.tolist(), normal_xy=normal.tolist(),
-                        tangent_xy=tangent.tolist(), gap_m=float(gap),
-                        tangent_offset_m=float(offset), raw_xy=xy.tolist(),
-                        quantized_xy_key=np.round(xy/.05).astype(int).tolist())
-                    self.capture_generation_event(geometric_event, geometric_event)
+        # 在线候选与冻结池回放共用同一组几何提名及网格量化规则。
+        for key, xy, gap, offset in geometric_fallback_candidates(center, normal, tangent):
+            sites_xy.setdefault(key, (xy, 'geometric_fallback'))
+            if self.capture_candidate_pool:
+                geometric_event = dict(
+                    kind='geometric_query', source='geometric_fallback',
+                    center_xy=center.tolist(), normal_xy=normal.tolist(),
+                    tangent_xy=tangent.tolist(), gap_m=gap,
+                    tangent_offset_m=offset, raw_xy=xy.tolist(),
+                    quantized_xy_key=list(key))
+                self.capture_generation_event(geometric_event, geometric_event)
         sites = self.filter_station_xy(sites_xy, start, markers, center, normal, tangent,
                                        zero_home, mounting_yaw)
         if not sites:
@@ -702,77 +603,50 @@ class MobileInspection(Inspection):
     def filter_station_xy(self, sites_xy, start, markers, center, normal, tangent,
                           zero_home, mounting_yaw):
         sites = []
-        for xy, source in sites_xy.values():
-            gap = (xy-center) @ normal
-            min_target_distance = min(float(np.linalg.norm(xy-marker[:2, 3])) for marker in markers)
-            if min_target_distance < TARGET_KEEPOUT_MIN:
-                self.reject('station', 'target_keepout_0.5m', xy=xy, source=source,
-                            minimum_target_distance_m=min_target_distance)
+        # 核心按旧顺序给出静态拒绝或姿态候选，碰撞仍由 Gazebo 场景逐项查询。
+        for item in station_pose_candidates(
+                sites_xy, markers, center, normal, tangent, zero_home, mounting_yaw,
+                LIMITS, target_keepout_m=TARGET_KEEPOUT_MIN,
+                gap_min_m=STATION_GAP_MIN, gap_max_m=STATION_GAP_MAX,
+                tangent_limit_m=STATION_SEARCH['tangent_limit_m']):
+            if item['status'] == 'rejected':
+                details = {'source': item['source']}
+                if 'minimum_target_distance_m' in item:
+                    details['xy'] = item['xy']
+                    details['minimum_target_distance_m'] = item['minimum_target_distance_m']
+                elif item['reason'] == 'outside_observed_standoff_window':
+                    details['xy'] = item['xy']
+                else:
+                    details['site'] = item['site']
+                    details['station_home'] = item['station_home']
+                self.reject('station', item['reason'], **details)
                 continue
-            if not STATION_GAP_MIN <= gap <= STATION_GAP_MAX or abs((xy-center) @ tangent) > .43:
-                self.reject('station', 'outside_observed_standoff_window', xy=xy, source=source)
+            site, source = item['site'], item['source']
+            station_home = item['station_home']
+            offset = item['facing_offset_deg']
+            reason = self.world.occupied(site, float(start[3]))
+            if reason:
+                self.reject('station', reason, site=site, source=source)
                 continue
-            face = np.arctan2(*(center - xy)[::-1])
-            for offset in (0., -90., 90., 180.):
-                site = np.r_[xy, angle(face+np.deg2rad(offset))]
-                station_home = zero_home.copy()
-                station_home[0] = angle(-np.deg2rad(offset) - mounting_yaw)
-                if np.any(np.abs(station_home) > LIMITS):
-                    self.reject('station', 'home_joint_limit', site=site, source=source,
-                                station_home=station_home)
-                    continue
-                reason = self.world.occupied(site, float(start[3]))
-                if reason:
-                    self.reject('station', reason, site=site, source=source)
-                    continue
-                sites.append((site, source, station_home, offset))
+            sites.append((site, source, station_home, offset))
         return sites
 
     def rank_sites(self, sites, start, view_sets, reduction, center, normal, markers):
-        quality = np.zeros(len(sites))
-        unsupported = np.zeros(len(sites), dtype=int)
-        reach_quality = np.zeros(len(sites))
-        height_hint = np.full(len(sites), float(start[3]))
-        for index, (site, _, _, _) in enumerate(sites):
-            best = None
-            for height in self.height_candidates:
-                inverse_site = np.linalg.inv(base_tf(site, height))
-                missing = 0
-                penalty = 0.
-                reach = 0.
-                for views in view_sets.values():
-                    sample = self.roll_group_samples(views, 45)
-                    flanges = np.array([view['camera'] @ self.camera_flange for view in sample])
-                    hits = forward_hits(reduction, inverse_site @ flanges)
-                    missing += int(not hits.any())
-                    hit_tiers = np.where(hits, np.array([view['tier'] for view in sample]), 30)
-                    best_index = int(np.argmin(hit_tiers))
-                    penalty += float(hit_tiers[best_index])
-                    if hits.any():
-                        flange = inverse_site @ flanges[best_index]
-                        reach += float(np.linalg.norm(flange[:2, 3]))
-                score = (missing, penalty, abs(height-start[3]))
-                if best is None or score < best[0]:
-                    best = (score, height, missing, penalty, reach)
-            quality[index] = best[3]
-            unsupported[index] = best[2]
-            height_hint[index] = best[1]
-            reach_quality[index] = best[4]
-        ranked = []
-        for (site, source, home, offset), missing, penalty, reach, hint in zip(
-                sites, unsupported, quality, reach_quality, height_hint):
-            cost = path_cost(np.array([start[:3], site]))
-            base_cost = (cost['xy_m'] + .15*cost['yaw_rad'] + .50*cost['height_m'])
-            arm_cost = (penalty, round(reach / .05))
-            ranked.append(dict(pose=site, source=source, map_unknown_targets=missing,
-                               map_tier_penalty=penalty, map_flange_reach_m=reach,
-                               height_hint_m=hint, lower_cost=[missing, *arm_cost, base_cost],
-                               station_gap_m=float((site[:2]-center) @ normal),
-                               minimum_target_distance_m=float(min(np.linalg.norm(
-                                   site[:2]-marker[:2, 3]) for marker in markers)),
-                               station_home=home, base_facing_offset_deg=offset))
-        # 先保证覆盖，再减少视点降级和法兰前伸，底盘行程仅作同级取舍。
-        return sorted(ranked, key=lambda item: tuple(item['lower_cost']))
+        # 先在仿真适配层批量查询地图，再把离线证据交给纯评分函数排序。
+        requests = station_map_query_requests(
+            sites, view_sets, self.height_candidates, self.camera_flange,
+            base_transform=base_tf)
+        evidence = []
+        for request in requests:
+            row = dict(request)
+            flanges = request['flanges_base']
+            row['hits'] = forward_hits(reduction, flanges)
+            # 保存地图筛中法兰在平面上的前伸量，核心排序无需接收整张地图或矩阵批次。
+            row['reach_by_view'] = np.linalg.norm(flanges[:, :2, 3], axis=1)
+            del row['flanges_base']
+            evidence.append(row)
+        return rank_station_candidates_from_evidence(
+            sites, start, view_sets, self.height_candidates, center, normal, markers, evidence)
 
     def choose_view(self, mid, views, site, current, *, stage, current_height=None,
                     fixed_height=False, home=None, station_source='unknown'):
@@ -783,9 +657,7 @@ class MobileInspection(Inspection):
         cross_roll = self.optimization.get('cross_roll_selection', {})
         cross_roll_enabled = bool(cross_roll.get('enabled', False))
         pending_roll_solutions = []
-        pending_tier = None
         primary_roll_counts = {}
-        rolls_seen_by_tier = {}
 
         def select_ranked_roll_solution(candidates):
             for candidate in sorted(candidates, key=lambda item: item[0]):
@@ -836,18 +708,14 @@ class MobileInspection(Inspection):
                 return data, outbound
             return None, None
 
-        if self.optimization.get('roll_select_mode') == 'pruned':
-            grouped_views = {}
-            preview_counts = Counter()
-            preview_limits = {0: min(self.args.max_views, 20),
-                              1: self.args.max_views, 2: self.args.max_views}
-            for view in views:
-                degradation_stage = int(view['degradation_stage'])
-                if preview_counts[degradation_stage] >= preview_limits.get(
-                        degradation_stage, self.args.max_views):
-                    continue
-                preview_counts[degradation_stage] += 1
-                grouped_views.setdefault(int(view['tier']), []).append(view)
+        # 预排序只读取限额，实际搜索在各阶段第一次尝试时才开始计时。
+        budget = ViewSearchBudget(
+            max_views=self.args.max_views, view_budget_s=self.args.view_budget,
+            first_stage_max_views=VIEW_SEARCH['first_stage_max_views'],
+            first_stage_budget_s=VIEW_SEARCH['first_stage_budget_s'], now=time.monotonic)
+        pruned = self.optimization.get('roll_select_mode') == 'pruned'
+        if pruned:
+            grouped_views = preview_roll_groups(views, budget)
             retained = []
             top_k = max(1, int(self.optimization.get('roll_top_k', 2)))
             current_flange = self.fk(current)
@@ -855,10 +723,9 @@ class MobileInspection(Inspection):
             score_weights = np.asarray(seed_config.get('joint_weights', np.ones(6)), dtype=float)
             margin_weight = float(seed_config.get('margin_weight', .2))
             for tier, tier_views in grouped_views.items():
-                ranked_rolls = []
+                roll_candidates = []
                 for view in tier_views:
-                    best_score = None
-                    map_hit = False
+                    height_scores = []
                     for height in self.height_candidates:
                         tcp_target = (np.linalg.inv(base_tf(site, height)) @ view['camera'] @
                                       self.camera_flange)
@@ -873,22 +740,14 @@ class MobileInspection(Inspection):
                         angle_error = errors(current_flange, tcp_target)[1]
                         score = (not bool(rm4d_seeds), seed_score,
                                  not hit, position_error + .15 * angle_error)
-                        if best_score is None or score < best_score:
-                            best_score = score
-                            map_hit = hit
-                    ranked_rolls.append((best_score, view, map_hit))
-                ranked_rolls.sort(key=lambda item: item[0])
-                primary_roll_counts[int(tier)] = min(top_k, len(ranked_rolls))
-                retained.extend(item[1] for item in ranked_rolls)
+                        height_scores.append((score, hit))
+                    roll_candidates.append(dict(view=view, height_scores=height_scores))
+                primary, deferred = rank_roll_candidates(roll_candidates, top_k)
+                primary_roll_counts[int(tier)] = len(primary)
+                retained.extend(item['view'] for item in primary + deferred)
                 deferred_rolls[int(tier)] = [
-                    (item[1], item[2]) for item in ranked_rolls[top_k:]]
+                    (item['view'], item['map_hit']) for item in deferred]
             views = retained
-        stage_counts = Counter()
-        stage_started = {}
-        stage_view_limit = {0: min(self.args.max_views, 20), 1: self.args.max_views,
-                            2: self.args.max_views}
-        stage_time_limit = {0: min(self.args.view_budget, 3.0),
-                            1: self.args.view_budget, 2: self.args.view_budget}
         frozen_candidates = {}
         if self.capture_candidate_pool:
             current_flange = self.fk(current)
@@ -919,34 +778,23 @@ class MobileInspection(Inspection):
                         generation_order=pool_order,
                         candidate_status='generated_not_tested'))
                     frozen_candidates[(id(candidate_view), site_height)] = pool_id
-        for view in views:
-            view_tier = int(view['tier'])
-            roll_index = rolls_seen_by_tier.get(view_tier, 0)
-            rolls_seen_by_tier[view_tier] = roll_index + 1
-            tier_changed = pending_tier is not None and view_tier != pending_tier
-            reached_pruned_fallback = (
-                cross_roll_enabled and self.optimization.get('roll_select_mode') == 'pruned' and
-                pending_tier == view_tier and
-                roll_index == primary_roll_counts.get(view_tier, 0))
-            if cross_roll_enabled and (tier_changed or reached_pruned_fallback):
+        for view, view_tier, select_pending in roll_search_order(
+                views, primary_roll_counts, cross_roll_enabled=cross_roll_enabled,
+                pruned=pruned):
+            if select_pending:
                 selected, trajectory = select_ranked_roll_solution(pending_roll_solutions)
                 if selected is not None:
                     return selected, trajectory
                 pending_roll_solutions = []
-            pending_tier = view_tier
             degradation_stage = int(view['degradation_stage'])
-            if stage_counts[degradation_stage] >= stage_view_limit.get(degradation_stage, self.args.max_views):
-                continue
-            stage_started.setdefault(degradation_stage, time.monotonic())
-            stage_counts[degradation_stage] += 1
-            if time.monotonic()-stage_started[degradation_stage] > stage_time_limit.get(degradation_stage, self.args.view_budget):
+            if not budget.admit(degradation_stage):
                 continue
             # Height is optimized inside one viewpoint degradation tier.  The
             # station XY/yaw never changes here.
             heights = ([current_height] if fixed_height else
                        sorted(self.height_candidates, key=lambda h: abs(h-current_height)))
             for height in heights:
-                if time.monotonic()-stage_started[degradation_stage] > stage_time_limit.get(degradation_stage, self.args.view_budget):
+                if budget.expired(degradation_stage):
                     break
                 site_height = float(height)
                 reason = self.world.occupied(site, site_height)
@@ -997,60 +845,18 @@ class MobileInspection(Inspection):
                         continue
                 if pool_id:
                     self.candidate_pool[pool_id]['candidate_status'] = 'passed_prefilter_entered_ik'
-                dq_limit = (2.0, 2.6, 3.0)[degradation_stage]
-                margin_limit = (.10, .05, .02)[degradation_stage]
+                joint_gate = VIEW_JOINT_GATES[degradation_stage]
                 seed_config = self.optimization.get('seed_pool', {})
                 seed_enabled = seed_config.get('enabled', False)
-                prescore = None
                 hits_before_query = self.stats['map_hits']
                 seeds = self.seeds(target, current,
                                    count=seed_config.get('rm4d_top_k', 2)) if seed_enabled else self.seeds(target, current)
                 map_hit = self.stats['map_hits'] > hits_before_query
-                if seed_enabled:
-                    seed_sources = [(seed, 'rm4d') for seed in seeds[:-2]]
-                    if seed_config.get('neighbor_roll') and roll_seeds.get(int(view['tier'])):
-                        current_roll = float(view['roll_deg'])
-                        _, neighbor_seed = min(
-                            roll_seeds[int(view['tier'])],
-                            key=lambda item: abs((item[0]-current_roll+180.) % 360.-180.))
-                        seed_sources.append((neighbor_seed.copy(), 'neighbor_roll'))
-                    if seed_config.get('include_current', True):
-                        seed_sources.append((current.copy(), 'current'))
-                    if seed_config.get('include_zero', True):
-                        seed_sources.append((np.zeros(6), 'zero'))
-                    priority = seed_config.get('source_priority', [])
-                    source_order = {source: index for index, source in enumerate(priority)}
-                    seed_sources.sort(key=lambda item: source_order.get(item[1], len(source_order)))
-                    dedup_eps = float(seed_config.get('dedup_eps_rad', .05))
-                    weights = np.asarray(seed_config.get('joint_weights', np.ones(6)), dtype=float)
-                    if weights.shape != (6,) or np.any(weights <= 0):
-                        raise ValueError('seed_pool.joint_weights must contain six positive values')
-                    unique_sources = []
-                    for seed, source in seed_sources:
-                        seed = self.normalize_seed(seed, current)
-                        if seed is None:
-                            continue
-                        if any(np.linalg.norm((seed - old_seed) * weights) <= dedup_eps
-                               for old_seed, _ in unique_sources):
-                            continue
-                        unique_sources.append((seed, source))
-                    margin_weight = float(seed_config.get('margin_weight', .2))
-                    rm4d_scores = [self.seed_score(seed, current, weights, margin_weight)
-                                   for seed, source in unique_sources if source == 'rm4d']
-                    prescore = min(rm4d_scores) if rm4d_scores else None
-                    unique_sources.sort(key=lambda item: (
-                        source_order.get(item[1], len(source_order)),
-                        self.seed_score(item[0], current, weights, margin_weight)))
-                    max_requests = max(1, int(self.optimization.get('max_ik_per_roll', 3)))
-                    seed_sources = unique_sources[:max_requests]
-                    seed_list = [seed for seed, _ in seed_sources]
-                else:
-                    seed_sources = [(self.normalize_seed(current, current), 'current')]
-                    seed_sources.extend((self.normalize_seed(seed, current), 'rm4d')
-                                        for seed in seeds[:-2])
-                    seed_sources.append((self.normalize_seed(seeds[-1], current), 'zero'))
-                    seed_sources = [(seed, source) for seed, source in seed_sources if seed is not None]
-                    seed_list = [seed for seed, _ in seed_sources]
+                seed_sources, prescore = view_seed_sources(
+                    seeds, current, roll_seeds.get(view_tier), view['roll_deg'],
+                    seed_config, max_ik_per_roll=self.optimization.get('max_ik_per_roll', 3),
+                    normalize=self.normalize_seed, score=self.seed_score)
+                seed_list = [seed for seed, _ in seed_sources]
                 request_timeout = .03
                 if seed_enabled:
                     request_timeout = .03 if map_hit else .02
@@ -1115,17 +921,16 @@ class MobileInspection(Inspection):
                         roll_seeds.setdefault(int(view['tier']), []).append((roll_deg, joints.copy()))
                     candidate_requests = self.ik_records[first_request:]
                     eligible_solutions = []
-                    cost_config = cross_roll
-                    weights = cost_config.get('weights', {})
+                    weights = cross_roll.get('weights', {})
                     for joints, camera, flange, roll in solutions:
-                        margin = float(np.min(1-np.abs(joints)/np.array([3.1,2.268,2.355,3.1,2.233,6.28])))
-                        dq = float(np.max(np.abs(joints-current)))
+                        margin, dq, outside_gate = view_joint_metrics(
+                            joints, current, joint_gate, joint_limits=LIMITS)
                         def mark_view(valid, reason):
                             for record in candidate_requests:
                                 if record['solution'] is not None and np.allclose(record['solution'], joints):
                                     record.update(view_valid=valid, view_reason=reason)
 
-                        if dq > dq_limit or margin < margin_limit:
+                        if outside_gate:
                             mark_view(False, 'view_degradation_limit')
                             self.reject(stage, 'view_degradation_limit', q=joints, dq_rad=dq,
                                         joint_margin=margin, **details)
@@ -1143,13 +948,8 @@ class MobileInspection(Inspection):
                             self.reject(stage, 'discrete_ik_fk_or_collision', q=joints, **details)
                             continue
                         mark_view(True, 'accepted')
-                        singularity = self.singularity_penalty(joints)
-                        cost = dict(joint_distance=dq, joint_margin=1.-margin,
-                                    singularity=singularity, clearance_penalty=0.)
-                        total_cost = (float(weights.get('joint_distance', 1.0))*cost['joint_distance'] +
-                                      float(weights.get('joint_margin', .25))*cost['joint_margin'] +
-                                      float(weights.get('singularity', .02))*cost['singularity'] +
-                                      float(weights.get('clearance', 0.))*cost['clearance_penalty'])
+                        total_cost, cost = view_solution_cost(
+                            dq, margin, self.singularity_penalty(joints), weights)
                         eligible_solutions.append((total_cost, joints, camera, flange, roll,
                                                    margin, dq, cost))
                     eligible_solutions.sort(key=lambda item: item[0])
@@ -1213,42 +1013,17 @@ class MobileInspection(Inspection):
         return None, None
 
     def singularity_penalty(self, joints):
-        frames = self.model.frames(joints)
-        endpoint = frames[-1][:3, 3]
-        columns = []
-        for index, origin in enumerate(self.model.origins):
-            joint_frame = frames[index] @ origin
-            axis = joint_frame[:3, 2]
-            point = joint_frame[:3, 3]
-            columns.append(np.r_[np.cross(axis, endpoint-point), axis])
-        minimum_singular_value = float(np.linalg.svd(np.column_stack(columns), compute_uv=False)[-1])
-        return 1. / max(minimum_singular_value, 1e-3)
+        return singularity_penalty(self.model.frames(joints), self.model.origins)
 
     def normalize_seed(self, seed, current):
-        seed = np.asarray(seed, dtype=float).copy()
-        if seed.shape != (6,) or not np.isfinite(seed).all():
-            return None
-        limits = np.asarray(self.model.limits, dtype=float)
-        for joint in (0, 5):
-            equivalents = [seed[joint] + 2*np.pi*turn for turn in range(-2, 3)]
-            equivalents = [value for value in equivalents
-                           if limits[joint, 0] <= value <= limits[joint, 1]]
-            if not equivalents:
-                return None
-            seed[joint] = min(equivalents, key=lambda value: abs(value-current[joint]))
-        if np.any(seed < limits[:, 0]) or np.any(seed > limits[:, 1]):
-            return None
-        return seed
+        # 保留旧方法签名，模型限位作为显式输入交给纯核心算法。
+        return normalize_seed(seed, current, self.model.limits)
 
     def seed_margin(self, seed):
-        limits = np.asarray(self.model.limits, dtype=float)
-        span = limits[:, 1] - limits[:, 0]
-        normalized = np.minimum(seed-limits[:, 0], limits[:, 1]-seed) / span
-        return float(np.min(normalized))
+        return limit_margin(seed, self.model.limits)
 
     def seed_score(self, seed, current, weights, margin_weight):
-        joint_distance = float(np.linalg.norm((seed-current) * weights))
-        return joint_distance - margin_weight*self.seed_margin(seed)
+        return seed_score(seed, current, self.model.limits, weights, margin_weight)
 
     def roll_prefilter(self, target, config, site_height):
         shoulder = np.asarray(self.model.origins[0][:3, 3], dtype=float)
@@ -1356,7 +1131,7 @@ class MobileInspection(Inspection):
 
         if not self.base_client.wait_for_server(timeout_sec=8):
             raise RuntimeError('simulation_base_action_missing')
-        if not np.all(np.abs(self.base-np.r_[path[0], self.base[3]]) < [.006, .006, .01, .006]) or not self.arrived_home():
+        if not np.all(np.abs(self.base-np.r_[path[0], self.base[3]]) < SIM_DEPARTURE_TOLERANCES) or not self.arrived_home():
             raise RuntimeError('base_drive_start_or_transport_posture_changed')
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = BASE_NAMES
@@ -1390,7 +1165,7 @@ class MobileInspection(Inspection):
 
         def close_to_target():
             return self.base is not None and np.all(
-                np.abs(self.base-target) <= [.006, .006, .012, .006])
+                np.abs(self.base-target) <= SIM_ARRIVAL_TOLERANCES)
 
         def send_hold_retry():
             """Give a lagging simulated controller one short settling goal."""
@@ -1470,7 +1245,7 @@ class MobileInspection(Inspection):
         if not self.base_samples or self.world.occupied(self.base[:3], self.base[3]) or any(
                 self.world.occupied(np.array(row[1:4]), row[4]) for row in self.base_samples[::5]):
             raise RuntimeError('actual_base_occupancy_failed')
-        if not np.all(np.abs(self.base-target) <= [.006, .006, .012, .006]):
+        if not np.all(np.abs(self.base-target) <= SIM_ARRIVAL_TOLERANCES):
             raise RuntimeError('actual_base_arrival_error')
         self.event('base_drive_end', target_pose=target, actual_pose=self.base)
         return self.base.copy()
@@ -1480,18 +1255,8 @@ class MobileInspection(Inspection):
 
     def current_frame_matches_view(self, measured, views, selected_stage):
         """仅当新鲜帧仍落在当前已选且最佳可用降级档的视点容差内时复用。"""
-        camera = np.asarray(measured['camera_world'], dtype=float)
-        matching = []
-        for view in views:
-            if int(view['degradation_stage']) != int(selected_stage):
-                continue
-            position_error = float(np.linalg.norm(camera[:3, 3]-view['camera'][:3, 3]))
-            _, rotation_error = errors(camera, view['camera'])
-            if position_error <= .001 and rotation_error <= np.deg2rad(.5):
-                matching.append((position_error, rotation_error, view))
-        if not matching:
-            return None, 'current_pose_outside_selected_view_tolerance'
-        return min(matching, key=lambda item: (item[0], item[1]))[2], 'current_pose_still_valid'
+        # 位姿匹配由纯核心完成，观测帧和后续拍摄质量仍由仿真流程管理。
+        return match_current_view(measured['camera_world'], views, selected_stage)
 
     def confirm(self, selection, actual):
         self.sync_scene(actual[:3], actual[3])
@@ -1532,7 +1297,7 @@ class MobileInspection(Inspection):
                 probe_used = True
                 probe_started = time.monotonic()
                 probe_height = float(scout['base_height_m'])
-                if abs(probe_height-current_height) > .006:
+                if abs(probe_height-current_height) > SIM_ARRIVAL_TOLERANCES[3]:
                     actual = self.drive([actual[:3]], probe_height)
                     current_height = float(actual[3])
                 self.sync_scene(actual[:3], actual[3])
@@ -1563,7 +1328,7 @@ class MobileInspection(Inspection):
                 raise RuntimeError(f'arrival_view_not_confirmed:{mid}')
             confirmed = final
             target_height = float(final['base_height_m'])
-            if abs(target_height-current_height) > .006:
+            if abs(target_height-current_height) > SIM_ARRIVAL_TOLERANCES[3]:
                 self.transit(self.home)
                 actual = self.drive([actual[:3]], target_height)
                 self.sync_scene(actual[:3], actual[3])
@@ -1581,7 +1346,7 @@ class MobileInspection(Inspection):
             measured = found[mid]
             drift, _ = errors(measured['marker_world'], self.known[mid]['marker_world'])
             base_error = np.abs(self.base-actual)
-            if drift > .10 or not np.all(base_error < [.006, .006, .012, .006]):
+            if drift > .10 or not np.all(base_error < SIM_ARRIVAL_TOLERANCES):
                 self.reject('arrival', 'base_drift_or_marker_relocation', id=mid,
                             drift_m=drift, base_pose=self.base, expected_base=actual,
                             base_error=base_error)
@@ -1617,7 +1382,7 @@ class MobileInspection(Inspection):
                 phase_times['refreshed_view_search_wall_s'] = time.monotonic() - confirmation_search_started
                 if confirmed is None:
                     raise RuntimeError(f'arrival_view_not_confirmed_after_remeasurement:{mid}')
-            if abs(float(confirmed['base_height_m'])-self.base[3]) > .006:
+            if abs(float(confirmed['base_height_m'])-self.base[3]) > SIM_ARRIVAL_TOLERANCES[3]:
                 self.transit(self.home)
                 actual = self.drive([actual[:3]], float(confirmed['base_height_m']))
                 self.sync_scene(actual[:3], actual[3])
@@ -1651,7 +1416,7 @@ class MobileInspection(Inspection):
                 final_capture_started = time.monotonic()
                 self.spin(.25)
                 found, frame = self.observation()
-                if mid not in found or not np.all(np.abs(self.base-actual) < [.006, .006, .012, .006]):
+                if mid not in found or not np.all(np.abs(self.base-actual) < SIM_ARRIVAL_TOLERANCES):
                     raise RuntimeError(f'capture_fresh_marker_or_station_feedback_missing:{mid}')
                 self.save_frame(self.out/f'id{mid}_photo', frame, found[mid])
                 phase_times['final_photo_wall_s'] = time.monotonic() - final_capture_started
@@ -1663,550 +1428,30 @@ class MobileInspection(Inspection):
             self.transit(self.home)
             current_height = float(self.base[3])
 
+    # 保留旧调用入口，只有显式运行回放时才加载实验实现。
     def replay_station_nominations(self, pool_path, selected_station):
-        """只改变站位提名，三组共用冻结 PnP、几何排序与固定非地图 Seed。"""
-        tick = time.perf_counter()
-        xy_by_source = {name: {} for name in ('old_map_inverse', 'new_map_inverse',
-                                              'geometric_fallback')}
-        raw = Counter()
-        queries = Counter()
-        # input_snapshot 是 generation_events 的首条记录。只读这一条，
-        # 不再遍历约 1.68 GB 的其余候选和查询事件；从冻结 PnP 与地图索引
-        # 重算 5,800 个逆查，恢复量化集合及各格首个真实 XY 代表。
-        snapshot = next(iter_json_array(pool_path, 'generation_events'), None)
-        if snapshot is None:
-            raise RuntimeError('station nomination replay is missing the frozen PnP snapshot')
-        if snapshot.get('kind') != 'input_snapshot':
-            raise RuntimeError('first frozen generation event is not input_snapshot')
-        nomination_read_ms = (time.perf_counter()-tick)*1000
-        from maps import CheckedRM4D
-        proposal_maps = {'old_map_inverse': self.map.reduction}
-        new_reduction = CheckedRM4D(self.map_config)
-        with np.load(self.args.candidate_new_map/'rm4d.npz', allow_pickle=False) as index:
-            new_keys = index['keys']
-            if str(index['fingerprint']) != json.loads(
-                    (self.args.candidate_new_map/'manifest.json').read_text())['fingerprint']:
-                raise RuntimeError('new map index fingerprint mismatch')
-            if len(new_keys):
-                new_reduction.map[tuple(new_keys.T)] = True
-        proposal_maps['new_map_inverse'] = new_reduction
-        query_started = time.perf_counter()
-        for height in snapshot['heights']:
-            for marker_id, views in sorted(snapshot['views'].items(), key=lambda item: int(item[0])):
-                for view in self.roll_group_samples(views, 9):
-                    flange = np.asarray(view['camera']) @ self.camera_flange
-                    for source, reduction in proposal_maps.items():
-                        points = inverse_xy(reduction, flange, float(height))
-                        raw[source] += len(points)
-                        queries[source] += 1
-                        for point in points:
-                            key = tuple(np.round(point/.05).astype(int))
-                            # 与在线 sites() 的赋值语义一致：同一量化格的后续
-                            # 原始提名覆盖此前代表点。
-                            xy_by_source[source][key] = (np.asarray(point), source)
-        center_markers = np.asarray(list(snapshot['markers'].values()))
-        center = center_markers[:, :2, 3].mean(axis=0)
-        normal = center_markers[:, :2, 2].mean(axis=0)
-        normal /= np.linalg.norm(normal)
-        tangent = rot(np.pi/2) @ normal
-        for offset in (-.24, -.12, 0., .12, .24):
-            for gap in (.70, .78, .86, .94, 1.00):
-                point = center + gap*normal + offset*tangent
-                key = tuple(np.round(point/.05).astype(int))
-                xy_by_source['geometric_fallback'].setdefault(
-                    key, (np.asarray(point), 'geometric_fallback'))
-                raw['geometric_fallback'] += 1
-                queries['geometric_fallback'] += 1
-        query_recompute_ms = (time.perf_counter()-query_started)*1000
-        start = np.asarray(snapshot['start_pose'])
-        markers = np.asarray(list(snapshot['markers'].values()))
-        center = markers[:, :2, 3].mean(axis=0)
-        normal = markers[:, :2, 2].mean(axis=0)
-        normal /= np.linalg.norm(normal)
-        tangent = rot(np.pi/2) @ normal
-        transport_home = np.asarray(selected_station['transport_q_rad'])
-        self.world.spheres = list(transport_spheres(self.model, transport_home))
-        zero_home = transport_home.copy()
-        zero_home[0] = 0.
-        look = (self.model.fk(zero_home) @ self.flange_camera)[:2, 2]
-        mounting_yaw = np.arctan2(look[1], look[0])
-        old, new, geometric = xy_by_source.values()
-        if self.args.candidate_unique_station_replay:
-            shared_keys = old.keys() & new.keys()
-            exclusive_keys = new.keys() - old.keys()
-            cases = {
-                'N-new-exclusive': {key: new[key] for key in exclusive_keys},
-                'N-shared-control': {key: old[key] for key in shared_keys},
-            }
-        else:
-            cases = {'N-old': old, 'N-new': new, 'N-new+geometry': geometric | new}
-        all_selected = {}
-        filters = {}
-        for name, xy in cases.items():
-            tick = time.perf_counter()
-            self.event('replaying_station_nomination', source_group=name)
-            prior_rejections = self.reasons.copy()
-            sites = self.filter_station_xy(xy, start, markers, center, normal, tangent,
-                                           zero_home, mounting_yaw)
-            group_rejections = dict(self.reasons - prior_rejections)
+        """对比使用相同冻结观测的站位提名来源。"""
+        from candidate_pool_replay import replay_station_nominations
 
-            def station_key(row):
-                site = row[0]
-                cost = path_cost(np.array([start[:3], site]))
-                return (cost['xy_m'] + .15*cost['yaw_rad'], *site)
-
-            sites.sort(key=station_key)
-            top_k = (5 if self.args.candidate_unique_station_replay
-                     else self.args.candidate_pool_top_k)
-            filter_ms = (time.perf_counter()-tick)*1000
-            groups = all_selected[name] = {}
-            station_rows = []
-            valid_stations = []
-            view_ms = 0.
-            considered = 0
-            for site, source, home, _ in sites:
-                if len(valid_stations) >= top_k:
-                    break
-                considered += 1
-                station = dict(rank=len(valid_stations)+1, pose=site.tolist(), source=source,
-                               direct_geometry_cost=station_key((site,))[0],
-                               station_xy_key=np.round(site[:2]/.05).astype(int).tolist(),
-                               fixed_seed=home.tolist(), heights=[],
-                               base_path_wall_ms=0.)
-                # 与在线流程一样先检查底盘 XY/yaw；各候选高度另检查最终升降段。
-                tick = time.perf_counter()
-                path = self.world.path(start[:3], site)
-                station['base_path_wall_ms'] = (time.perf_counter()-tick)*1000
-                station['base_path_valid'] = path is not None
-                station['base_path'] = None if path is None else path.tolist()
-                if path is None:
-                    station['reason'] = 'no_checked_base_path'
-                    station_rows.append(station)
-                    continue
-                tick = time.perf_counter()
-                flange_home = self.fk(home)
-                valid_height_count = 0
-                for height in snapshot['heights']:
-                    path4 = np.column_stack([path, np.full(len(path), start[3])])
-                    path4[-1, 3] = height
-                    base_valid = all(self.world.segment_free(a, b) for a, b in
-                                     zip(np.vstack([start, path4])[:-1], path4))
-                    station['heights'].append(dict(height_m=height, base_path_valid=base_valid))
-                    if not base_valid:
-                        continue
-                    valid_height_count += 1
-                    inverse_base = np.linalg.inv(base_tf(site, height))
-                    for marker, views in snapshot['views'].items():
-                        for view in views:
-                            camera_world = np.asarray(view['camera'])
-                            camera_goal = inverse_base @ camera_world
-                            if np.linalg.norm(camera_goal[:3, 3] - self.model.bound_center) > (
-                                    self.model.bound_radius + np.linalg.norm(self.flange_camera[:3, 3]) + .001):
-                                continue
-                            target = camera_goal @ self.camera_flange
-                            pe, ae = errors(flange_home, target)
-                            stage = view['degradation_stage']
-                            identity = [site.tolist(), height, marker, stage, view['tier'],
-                                        view['roll_deg'], view['camera']]
-                            candidate_id = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
-                            row = dict(candidate_id=candidate_id, marker_id=int(marker),
-                                       station_rank=station['rank'], station_pose=site.tolist(),
-                                       base_height_m=height, degradation_stage=stage,
-                                       camera_roll_deg=view['roll_deg'], marker_world=view['marker_world'],
-                                       tcp_target_pose=target.tolist(), station_home=home.tolist(),
-                                       geometry_score=float(pe + .15*ae))
-                            group = (station['rank'], int(marker), stage)
-                            chosen = groups.setdefault(group, [])
-                            chosen.append(row)
-                            chosen.sort(key=candidate_sort_key)
-                            del chosen[top_k:]
-                view_ms += (time.perf_counter()-tick)*1000
-                if valid_height_count:
-                    valid_stations.append(station)
-                    station_rows.append(station)
-                else:
-                    station['reason'] = 'no_collision_free_height_transition'
-                    station_rows.append(station)
-            filters[name] = dict(quantized_xy=len(xy), sites_after_footprint=len(sites),
-                                 station_limit=top_k,
-                                 station_candidates_considered=considered,
-                                 stations_beyond_limit=max(0, len(sites)-considered),
-                                 shared_filter_rejections=group_rejections,
-                                 filter_and_sort_ms=filter_ms, view_generation_ms=view_ms,
-                                 stations=station_rows)
-        intersections = {}
-        for left, right in (('old_map_inverse', 'new_map_inverse'),
-                            ('old_map_inverse', 'geometric_fallback'),
-                            ('new_map_inverse', 'geometric_fallback')):
-            a, b = xy_by_source[left].keys(), xy_by_source[right].keys()
-            intersections[f'{left}:{right}'] = dict(intersection=len(a & b), union=len(a | b),
-                                                    left_only=len(a - b), right_only=len(b - a),
-                                                    left_only_keys=sorted(a-b), right_only_keys=sorted(b-a))
-        counts = dict(raw_xy=dict(raw), queries=dict(queries), intersections=intersections,
-                      input_snapshot_only_read=True,
-                      nomination_snapshot_read_ms=nomination_read_ms,
-                      inverse_query_recompute_ms=query_recompute_ms, filters=filters)
-        return all_selected, counts
+        return replay_station_nominations(
+            self, pool_path, selected_station, transport_spheres=transport_spheres)
 
     def run_candidate_pool_ik_ablation(self):
-        """对冻结目标做固定 K / 单 Seed 的实际 MoveIt IK 与双向路径精查。"""
-        pool_path = self.args.candidate_pool_ik
-        station_data_path = self.args.selected_station_data
-        pool_stat = pool_path.stat()
-        selected_station = json.loads(station_data_path.read_text())
-        header = pool_header(pool_path)
-        expected_scene_hash = header['collision_map_sha256']
-        actual_scene_hash = hashlib.sha256(self.args.collision_map.read_bytes()).hexdigest()
-        if expected_scene_hash != actual_scene_hash:
-            raise RuntimeError('frozen candidate pool collision-map hash differs from replay scene')
-        hand_eye = json.loads((station_data_path.parent/'hand_eye.json').read_text())
-        self.flange_camera = np.asarray(hand_eye['Link6_from_camera_optical'], dtype=float)
-        self.camera_flange = np.linalg.inv(self.flange_camera)
-        calibration = sorted(station_data_path.parent.glob('origin_pnp_best_id*.json'))[0]
-        self.intrinsics = np.asarray(json.loads(calibration.read_text())['K'])
-        import cv2
-        self.shape = cv2.imread(str(calibration.with_name(calibration.stem + '_depth.png')),
-                                cv2.IMREAD_UNCHANGED).shape[:2]
-        pool_select_tick = time.perf_counter()
-        if self.args.candidate_nomination_replay:
-            selected, pool_counts = self.replay_station_nominations(pool_path, selected_station)
-        else:
-            selected, pool_counts = select_fixed_pool_candidates(
-                pool_path, self.args.candidate_pool_station, self.args.candidate_pool_top_k,
-                self.args.candidate_pool_target)
-            selected = {name: selected[name] for name in self.args.candidate_strategies}
-        pool_select_ms = (time.perf_counter()-pool_select_tick)*1000
+        """对冻结目标做固定 K / 单 Seed 的 MoveIt IK 与双向路径精查。"""
+        from candidate_pool_replay import run_candidate_pool_ik_ablation
 
-        from maps import MapQuery
-        from run import read_raw
-
-        map_queries = {}
-        map_load_ms = {}
-        for name, path in (('old_map', self.args.candidate_old_map),
-                           ('new_map', self.args.candidate_new_map)):
-            for filename, field in (('manifest.json', 'manifest_sha256'),
-                                    ('rm4d.npz', 'index_sha256')):
-                if hashlib.sha256((path/filename).read_bytes()).hexdigest() != header['candidate_maps'][name][field]:
-                    raise RuntimeError(f'frozen pool {name} differs from replay {filename}')
-            if self.args.candidate_nomination_replay:
-                continue  # 提名组只有冻结逆查输入，精查不查询地图。
-            if path.resolve() == Path(self.args.map_data).resolve():
-                map_queries[name] = self.map
-                continue
-            tick = time.perf_counter()
-            raw = read_raw(path)
-            with np.load(path/'rm4d.npz', allow_pickle=False) as index:
-                map_queries[name] = MapQuery(index, raw['q'], raw['pose'],
-                                             self.map_config, 'rm4d', self.model)
-            map_load_ms[name] = (time.perf_counter()-tick)*1000
-
-        fixed_seed = np.asarray(selected_station['station_home'], dtype=float)
-        summary = dict(
-            scope=('固定候选池内真实 /compute_ik 请求、MoveIt 状态有效性及双向路径；'
-                   '非全任务巡检验收'),
-            pool_path=str(pool_path.resolve()), pool_file_bytes=pool_stat.st_size,
-            scene_collision_map_sha256=actual_scene_hash,
-            nomination_replay=self.args.candidate_nomination_replay,
-            pool_selection_ms=pool_select_ms, additional_map_load_ms=map_load_ms,
-            station=int(self.args.candidate_pool_station),
-            target_id=self.args.candidate_pool_target,
-            top_k=int(self.args.candidate_pool_top_k),
-            max_seed_requests_per_candidate=1, timeout_s=.05,
-            avoid_collisions=True, cache_enabled=False,
-            map_seed_miss_policy='miss remains candidate; nearest map representative is still tried as its one experimental Seed',
-            fixed_nonmap_seed=fixed_seed.tolist(), pool_counts=pool_counts,
-            strategies={},
-            limitations=[
-                'A Seed failure is one finite-time request result, not a mathematical unreachable proof.',
-                'All groups share frozen perception, fixed K and downstream checks; nomination groups vary the nominated station only.',
-                'This experiment does not execute the robot or verify base arrival/photo acceptance.',
-                'One target or one case is a representative ablation, not four-case success-rate evidence.'
-            ])
-        strategy_seeds = {
-            'G': 'fixed', 'B-old': 'fixed', 'B-new': 'fixed',
-            'S-old': 'old_map', 'S-new': 'new_map',
-            'BS-old': 'old_map', 'BS-new': 'new_map',
-        }
-        records = []
-        self.until(lambda: self.base is not None, 10)
-        for strategy, groups in selected.items():
-            strategy_started = time.perf_counter()
-            strategy_records = []
-            for group in sorted(groups):
-                for rank, candidate in enumerate(groups[group], 1):
-                    target = np.asarray(candidate['tcp_target_pose'], dtype=float)
-                    site = np.asarray(candidate['station_pose'], dtype=float)
-                    height = float(candidate['base_height_m'])
-                    self.sync_scene(site, height)
-                    home = np.asarray(candidate.get('station_home', fixed_seed))
-                    source = strategy_seeds.get(strategy, 'fixed')
-                    seed_query_ms = 0.
-                    if source == 'fixed':
-                        seed = fixed_seed.copy()
-                    else:
-                        tick = time.perf_counter()
-                        values = map_queries[source].seeds(target, count=1)
-                        seed_query_ms = (time.perf_counter()-tick)*1000
-                        if not values:
-                            raise RuntimeError(f'{source} returned no seed witnesses')
-                        seed = np.asarray(values[0], dtype=float)
-                    if source != 'fixed':
-                        actual_hit = bool(map_queries[source].hit(target))
-                        expected_hit = bool(candidate[f'{source}_hit'])
-                        if actual_hit != expected_hit:
-                            raise RuntimeError(f'frozen {source} hit changed for {candidate["candidate_id"]}')
-                    request_rows = []
-                    solutions = self.ik(
-                        target, [seed], timeout_s=.05,
-                        on_request=lambda row: request_rows.append(dict(
-                            seed_rank=int(row['seed_rank']), seed=np.asarray(row['seed']).tolist(),
-                            ik_response_success=bool(row['ik_success']),
-                            moveit_error_code=row.get('error_code'),
-                            state_valid=(True if row['accepted'] or row['reason'] == 'duplicate_solution'
-                                         else False if row['reason'] == 'collision_or_state_invalid'
-                                         else None),
-                            accepted=bool(row['accepted']), reason=row['reason'],
-                            client_wall_ms=float(row['duration_ms']))))
-                    result = dict(
-                        strategy=strategy, candidate_id=candidate['candidate_id'],
-                        marker_id=int(candidate['marker_id']),
-                        rank=rank, station_rank=candidate.get('station_rank'),
-                        degradation_stage=int(candidate['degradation_stage']),
-                        station_pose=site.tolist(), base_height_m=height,
-                        camera_roll_deg=float(candidate['camera_roll_deg']),
-                        old_map_hit=candidate.get('old_map_hit'),
-                        new_map_hit=candidate.get('new_map_hit'),
-                        seed_source=source, seed=seed.tolist(), seed_query_wall_ms=seed_query_ms,
-                        ik_requests=request_rows,
-                        ik_response_success=bool(request_rows and request_rows[0]['ik_response_success']),
-                        state_valid=(request_rows[0]['state_valid'] if request_rows else None),
-                        solution=None, view_rejection=None, outbound_path_valid=None, inbound_path_valid=None,
-                        path_plan_wall_ms=0.)
-                    if solutions:
-                        joints = solutions[0]
-                        result['solution'] = joints.tolist()
-                        stage = result['degradation_stage']
-                        margin = float(np.min(1-np.abs(joints)/LIMITS))
-                        if (np.max(np.abs(joints-home)) > (2., 2.6, 3.)[stage] or
-                                margin < (.10, .05, .02)[stage]):
-                            result['view_rejection'] = 'view_degradation_limit'
-                        else:
-                            camera = base_tf(site, height) @ self.fk(joints) @ self.flange_camera
-                            result['view_rejection'] = self.world.visible(
-                                np.asarray(candidate['marker_world']), camera, self.intrinsics, self.shape)
-                    if solutions and result['view_rejection'] is None:
-                        tick = time.perf_counter()
-                        outbound = self.plan(home, self.joints_goal(joints), .55)
-                        result['outbound_path_valid'] = (
-                            outbound is not None and self.audit(
-                                np.vstack([home, self.trajectory_q(outbound)])))
-                        if result['outbound_path_valid']:
-                            inbound = self.plan(joints, self.joints_goal(home), .55)
-                            result['inbound_path_valid'] = (
-                                inbound is not None and self.audit(
-                                    np.vstack([joints, self.trajectory_q(inbound)])))
-                        else:
-                            result['inbound_path_valid'] = False
-                        result['path_plan_wall_ms'] = (time.perf_counter()-tick)*1000
-                    strategy_records.append(result)
-                    records.append(result)
-            durations = [request['client_wall_ms'] for row in strategy_records
-                         for request in row['ik_requests']]
-            summary['strategies'][strategy] = dict(
-                candidate_count=len(strategy_records),
-                ik_response_success=sum(row['ik_response_success'] for row in strategy_records),
-                collision_state_valid=sum(row['state_valid'] is True for row in strategy_records),
-                outbound_path_valid=sum(row['outbound_path_valid'] is True for row in strategy_records),
-                inbound_path_valid=sum(row['inbound_path_valid'] is True for row in strategy_records),
-                fully_valid_path=sum(row['outbound_path_valid'] is True and
-                                     row['inbound_path_valid'] is True for row in strategy_records),
-                seed_query_wall_ms=sum(row['seed_query_wall_ms'] for row in strategy_records),
-                path_plan_wall_ms=sum(row['path_plan_wall_ms'] for row in strategy_records),
-                total_validation_wall_ms=(time.perf_counter()-strategy_started)*1000,
-                ik_client_wall_ms=sum(durations),
-                ik_wall_ms_p50=float(np.percentile(durations, 50)) if durations else None)
-        summary['results'] = records
-        summary['actual_ik_requests'] = sum(len(row['ik_requests']) for row in records)
-        summary['moveit_planning_calls'] = self.stats.get('planning_calls', 0)
-        self.write('candidate_pool_ik_ablation.json', summary)
-        return summary
+        return run_candidate_pool_ik_ablation(self)
 
     def run_candidate_pool_repeatability(self):
-        """随机交错执行每个唯一请求指纹恰好 N 次，并复用其候选归属。"""
-        pool_path = self.args.candidate_pool_ik
-        station_path = self.args.selected_station_data
-        header = pool_header(pool_path)
-        scene_hash = hashlib.sha256(self.args.collision_map.read_bytes()).hexdigest()
-        if header['collision_map_sha256'] != scene_hash:
-            raise RuntimeError('frozen candidate pool collision-map hash mismatch')
-        station_data = json.loads(station_path.read_text())
-        hand_eye = json.loads((station_path.parent/'hand_eye.json').read_text())
-        self.flange_camera = np.asarray(hand_eye['Link6_from_camera_optical'], dtype=float)
-        self.camera_flange = np.linalg.inv(self.flange_camera)
-        calibration = sorted(station_path.parent.glob('origin_pnp_best_id*.json'))[0]
-        self.intrinsics = np.asarray(json.loads(calibration.read_text())['K'])
-        import cv2
-        self.shape = cv2.imread(str(calibration.with_name(calibration.stem + '_depth.png')),
-                                cv2.IMREAD_UNCHANGED).shape[:2]
-        selected, counts = select_fixed_pool_candidates(
-            pool_path, self.args.candidate_pool_station, self.args.candidate_pool_top_k,
-            self.args.candidate_pool_target)
-        selected = {name: selected[name] for name in ('G', 'B-old', 'B-new')}
-        self.until(lambda: self.base is not None, 10)
-        seed = np.asarray(station_data['station_home'], dtype=float)
-        import xml.etree.ElementTree as ET
-        model_bytes = ET.tostring(self.robot_xml, encoding='unicode').encode()
-        model_sha = hashlib.sha256(model_bytes).hexdigest()
-        requests = {}
-        for strategy, groups in selected.items():
-            for group in sorted(groups):
-                for rank, candidate in enumerate(groups[group], 1):
-                    target = np.asarray(candidate['tcp_target_pose'], dtype=float)
-                    site = np.asarray(candidate['station_pose'], dtype=float)
-                    height = float(candidate['base_height_m'])
-                    scene_context = dict(collision_map_sha256=scene_hash,
-                                         station_pose=np.round(site, 9).tolist(),
-                                         base_height_m=height, robot_model_sha256=model_sha)
-                    scene_fingerprint = hashlib.sha256(json.dumps(
-                        scene_context, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-                    request_input = dict(
-                        group='rm_group', ik_link='Link6', pose_frame='base_link', constraints=[],
-                        seed_joint_names=list(NAMES), target_tcp=target.tolist(), seed=seed.tolist(),
-                        timeout_s=.05, avoid_collisions=True, planning_scene_sync_applied=True,
-                        planning_scene_fingerprint=scene_fingerprint)
-                    fingerprint = hashlib.sha256(json.dumps(
-                        request_input, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-                    row = requests.setdefault(fingerprint, dict(
-                        input_fingerprint=fingerprint, request_input=request_input,
-                        scene_context=scene_context, target=target, site=site, height=height,
-                        associations=[]))
-                    association = dict(strategy=strategy, candidate_id=candidate['candidate_id'],
-                                       rank=rank, marker_id=int(candidate['marker_id']),
-                                       degradation_stage=int(candidate['degradation_stage']),
-                                       marker_world=candidate['marker_world'])
-                    if not any((old['strategy'], old['candidate_id']) ==
-                               (strategy, candidate['candidate_id']) for old in row['associations']):
-                        row['associations'].append(association)
+        """随机交错重复每个唯一请求，并复用其候选归属。"""
+        from candidate_pool_replay import run_candidate_pool_repeatability
 
-        rounds = self.args.candidate_repeat_count
-        rng = random.Random(self.args.candidate_repeat_seed)
-        tasks = []
-        for repeat in range(1, rounds+1):
-            block = list(requests)
-            rng.shuffle(block)
-            tasks.extend((fingerprint, repeat) for fingerprint in block)
-        summary = dict(
-            scope='case1 frozen view pool; each exact IK input fingerprint is requested exactly N times',
-            pool_path=str(pool_path.resolve()), pool_sha256=file_sha256(pool_path),
-            scene_collision_map_sha256=scene_hash, top_k=self.args.candidate_pool_top_k,
-            repeat_count=rounds, random_seed=self.args.candidate_repeat_seed,
-            timeout_s=.05, avoid_collisions=True, cache_enabled=False,
-            ik_group='rm_group', ik_link='Link6', request_frame='base_link',
-            planning_scene_fingerprint_fields=['collision_map_sha256', 'station_pose',
-                                               'base_height_m', 'robot_model_sha256'],
-            pool_counts=counts, unique_input_fingerprints=len(requests),
-            randomized_request_order=[], results=[])
-        started_all = time.monotonic_ns()
-        for order, (fingerprint, repeat) in enumerate(tasks, 1):
-            row = requests[fingerprint]
-            self.sync_scene(row['site'], row['height'])
-            request_rows = []
-            started_ns = time.monotonic_ns()
-            solutions = self.ik(row['target'], [seed], timeout_s=.05,
-                                on_request=lambda value: request_rows.append(dict(
-                                    error_code=value.get('error_code'),
-                                    ik_response_success=bool(value['ik_success']),
-                                    state_valid=(True if value['accepted'] or value['reason'] == 'duplicate_solution'
-                                                 else False if value['reason'] == 'collision_or_state_invalid'
-                                                 else None),
-                                    reason=value['reason'], client_wall_ms=float(value['duration_ms']),
-                                    solution=None if value.get('solution') is None else
-                                    np.asarray(value['solution']).tolist())))
-            ended_ns = time.monotonic_ns()
-            joints = solutions[0] if solutions else None
-            evaluations = []
-            for association in row['associations']:
-                rejected = None
-                outbound_valid = inbound_valid = None
-                path_ms = 0.
-                if joints is not None:
-                    stage = association['degradation_stage']
-                    margin = float(np.min(1-np.abs(joints)/LIMITS))
-                    if (np.max(np.abs(joints-seed)) > (2., 2.6, 3.)[stage] or
-                            margin < (.10, .05, .02)[stage]):
-                        rejected = 'view_degradation_limit'
-                    else:
-                        camera = base_tf(row['site'], row['height']) @ self.fk(joints) @ self.flange_camera
-                        rejected = self.world.visible(np.asarray(association['marker_world']), camera,
-                                                      self.intrinsics, self.shape)
-                    if rejected is None:
-                        tick = time.perf_counter()
-                        outbound = self.plan(seed, self.joints_goal(joints), .55)
-                        outbound_valid = outbound is not None and self.audit(
-                            np.vstack([seed, self.trajectory_q(outbound)]))
-                        if outbound_valid:
-                            inbound = self.plan(joints, self.joints_goal(seed), .55)
-                            inbound_valid = inbound is not None and self.audit(
-                                np.vstack([joints, self.trajectory_q(inbound)]))
-                        else:
-                            inbound_valid = False
-                        path_ms = (time.perf_counter()-tick)*1000
-                evaluations.append(dict(**{k: association[k] for k in
-                                          ('strategy', 'candidate_id', 'rank', 'marker_id',
-                                           'degradation_stage')},
-                                        view_rejection=rejected,
-                                        outbound_path_valid=outbound_valid,
-                                        inbound_path_valid=inbound_valid,
-                                        path_plan_wall_ms=path_ms))
-            summary['randomized_request_order'].append(fingerprint)
-            summary['results'].append(dict(
-                request_order=order, repeat=repeat, input_fingerprint=fingerprint,
-                request_input=row['request_input'], planning_scene_context=row['scene_context'],
-                request_started_monotonic_ns=started_ns, request_ended_monotonic_ns=ended_ns,
-                request_wall_ms=(ended_ns-started_ns)/1e6,
-                ik_response=request_rows[0] if request_rows else None,
-                candidate_evaluations=evaluations))
-        summary['elapsed_wall_s'] = (time.monotonic_ns()-started_all)/1e9
-        summary['actual_ik_requests'] = len(summary['results'])
-        summary['candidate_evaluation_count'] = sum(
-            len(row['candidate_evaluations']) for row in summary['results'])
-        summary['moveit_planning_calls'] = self.stats.get('planning_calls', 0)
-        summary['aggregates'] = {}
-        for strategy in ('G', 'B-old', 'B-new'):
-            evaluations = [(request, evaluation)
-                           for request in summary['results']
-                           for evaluation in request['candidate_evaluations']
-                           if evaluation['strategy'] == strategy]
-            summary['aggregates'][strategy] = dict(
-                candidate_evaluations=len(evaluations),
-                ik_success=sum(bool(request['ik_response']['ik_response_success'])
-                               for request, _ in evaluations),
-                state_valid=sum(request['ik_response']['state_valid'] is True
-                                for request, _ in evaluations),
-                degradation_pass=sum(evaluation['view_rejection'] is None
-                                     for _, evaluation in evaluations),
-                outbound_path_valid=sum(evaluation['outbound_path_valid'] is True
-                                        for _, evaluation in evaluations),
-                inbound_path_valid=sum(evaluation['inbound_path_valid'] is True
-                                       for _, evaluation in evaluations))
-        by_input = {}
-        for row in summary['results']:
-            by_input.setdefault(row['input_fingerprint'], []).append(row)
-        summary['repeat_disagreements'] = [dict(
-            input_fingerprint=fingerprint,
-            ik_signatures=[(row['ik_response']['ik_response_success'],
-                            row['ik_response']['error_code'], row['ik_response']['state_valid'])
-                           for row in rows])
-            for fingerprint, rows in by_input.items()
-            if len({(row['ik_response']['ik_response_success'], row['ik_response']['error_code'],
-                     row['ik_response']['state_valid']) for row in rows}) > 1]
-        self.write('candidate_pool_repeatability.json', summary)
-        return summary
+        return run_candidate_pool_repeatability(self)
 
     def run_origin_scan_only(self):
         """只在原点执行与正式运行相同的D455/PnP初始观测。"""
         self.until(lambda: self.base is not None, 10)
-        if not np.all(np.abs(self.base[:3]) < [.006, .006, .012]):
+        if not np.all(np.abs(self.base[:3]) < SIM_ARRIVAL_TOLERANCES[:3]):
             raise RuntimeError('base_must_start_at_origin_for_scan_only')
         self.sync_scene(self.base[:3], self.base[3])
         self.transit(self.home)
@@ -2227,7 +1472,7 @@ class MobileInspection(Inspection):
         run_started = time.monotonic()
         try:
             self.until(lambda: self.base is not None, 10)
-            if not np.all(np.abs(self.base[:3]) < [.006, .006, .012]) or not BASE_HEIGHT_OFFSET <= self.base[3] <= BASE_HEIGHT_MAX:
+            if not np.all(np.abs(self.base[:3]) < SIM_ARRIVAL_TOLERANCES[:3]) or not BASE_HEIGHT_OFFSET <= self.base[3] <= MODEL_HEIGHT_MAX:
                 raise RuntimeError('base_must_start_at_origin')
             if self.world.occupied(self.base[:3], self.base[3]):
                 raise RuntimeError('origin_transport_footprint_occupied')
@@ -2254,84 +1499,30 @@ class MobileInspection(Inspection):
                 self.confirm(selection, actual)
             self.report['arm_home_confirmed'] = self.arrived_home()
             self.report['success'] = len(self.report['photos']) == self.args.count and self.report['arm_home_confirmed']
-        except Exception as exc:
+        except (Exception, KeyboardInterrupt) as exc:
             self.report['failure'] = str(exc)
-            self.event('failed', reason=str(exc))
+            if isinstance(exc, KeyboardInterrupt):
+                self.report['failure'] = 'keyboard_interrupt'
+            elif not rclpy.ok():
+                self.report['ros_context_shutdown'] = True
+            self.event('failed', reason=self.report['failure'])
             raise
         finally:
-            if self.base_samples:
-                samples = np.array(self.base_samples)
-                self.report['measured_base_cost'] = path_cost(samples[:, 1:])
-                self.report['base_duration_sim_s'] = samples[-1, 0]-samples[0, 0]
-            if self.arm_samples:
-                samples = np.array(self.arm_samples)
-                delta = np.abs(np.diff(samples[:, 1:], axis=0))
-                self.report['measured_arm_joint_travel_rad'] = delta.sum(axis=0)
-                self.report['measured_arm_total_joint_travel_rad'] = delta.sum()
+            self.report.update(measured_motion(self.base_samples, self.arm_samples))
             if self.capture_candidate_pool:
-                capture = dict(
-                    schema=1,
-                    scope='当前仿真在线生成候选的冻结快照；不含未访问的动态场景分支',
-                    candidate_maps=self.candidate_map_provenance,
-                    active_map=str(self.args.map_data.resolve()),
-                    optimization_config=str(self.args.optimization_config.resolve()),
-                    collision_map_sha256=hashlib.sha256(self.args.collision_map.read_bytes()).hexdigest(),
-                    generation_events=self.candidate_generation,
-                    candidates=list(self.candidate_pool.values()))
-                pool_hash = hashlib.sha256()
-                for section in ('candidate_maps', 'active_map', 'optimization_config',
-                                'collision_map_sha256', 'generation_events',
-                                'candidates'):
-                    value = capture[section]
-                    if section in ('generation_events', 'candidates'):
-                        for row in value:
-                            pool_hash.update(json.dumps(
-                                row, default=plain, sort_keys=True,
-                                separators=(',', ':')).encode())
-                            pool_hash.update(b'\n')
-                    else:
-                        pool_hash.update(json.dumps(
-                            value, default=plain, sort_keys=True,
-                            separators=(',', ':')).encode())
-                        pool_hash.update(b'\n')
-                with gzip.open(self.out/'candidate_pool.json.gz', 'wt', encoding='utf-8',
-                               compresslevel=2) as stream:
-                    # 数组名独占一行；每条记录紧凑存储，重放不解压整份文件到内存。
-                    stream.write('{\n')
-                    for index, (key, value) in enumerate(capture.items()):
-                        if index:
-                            stream.write(',\n')
-                        stream.write(json.dumps(key) + ': ')
-                        if key in ('generation_events', 'candidates'):
-                            stream.write('[\n')
-                            for row_index, row in enumerate(value):
-                                if row_index:
-                                    stream.write(',\n')
-                                stream.write(json.dumps(row, default=plain, separators=(',', ':')))
-                            stream.write('\n]')
-                        else:
-                            stream.write(json.dumps(value, default=plain, separators=(',', ':')))
-                    stream.write('\n}\n')
-                self.report['candidate_pool_summary'] = dict(
-                    candidate_count=len(self.candidate_pool),
-                    generation_event_count=len(self.candidate_generation),
-                    content_sha256=pool_hash.hexdigest(),
-                    file='candidate_pool.json.gz')
+                self.report['candidate_pool_summary'] = write_candidate_pool(
+                    self.out/'candidate_pool.json.gz',
+                    candidate_maps=self.candidate_map_provenance, map_data=self.args.map_data,
+                    optimization_config=self.args.optimization_config,
+                    collision_map=self.args.collision_map,
+                    generation_events=self.candidate_generation, candidates=self.candidate_pool,
+                    json_default=plain)
             self.write('base_feedback.json', self.base_samples)
             self.write('arm_feedback.json', self.arm_samples)
             self.report['end_to_end_wall_s'] = time.monotonic() - run_started
-            self.report['experiment_metadata'] = dict(
-                code_file=str(Path(__file__).resolve()),
-                code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                robot_model_sha256=self.robot_model_sha256,
-                collision_map_sha256=self.collision_map_sha256,
-                configuration=str(self.args.optimization_config.resolve()),
-                configuration_sha256=hashlib.sha256(self.args.optimization_config.read_bytes()).hexdigest(),
-                map_directory=str(self.args.map_data.resolve()),
-                map_manifest_sha256=hashlib.sha256((self.args.map_data/'manifest.json').read_bytes()).hexdigest(),
-                git_revision=subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
-                    check=True, capture_output=True, text=True).stdout.strip(),
-                simulation_only=True)
+            self.report['experiment_metadata'] = experiment_metadata(
+                Path(__file__), ROOT, self.args.optimization_config, self.args.map_data,
+                self.robot_model_sha256, self.collision_map_sha256)
             self.report['rejection_counts'] = self.reasons
             self.report['search_statistics'] = self.stats
             self.report['ik_request_summary'] = self.ik_request_summary()
@@ -2342,112 +1533,13 @@ class MobileInspection(Inspection):
             self.write('summary.json', self.report)
 
     def candidate_pipeline_counts(self):
-        """新增候选到选中各阶段计数，不改变历史 summary 字段含义。"""
-        candidates = {}
-        for record in self.ik_records:
-            candidate_id = record.get('view_candidate_id')
-            if candidate_id is None:
-                continue
-            candidates.setdefault(candidate_id, []).append(record)
-        rejected = Counter()
-        exact_requests = Counter()
-        for records in candidates.values():
-            result = records[0].get('prefilter_result', '')
-            if result.startswith('rejected:'):
-                rejected[result.split(':', 1)[1]] += 1
-            for record in records:
-                if record.get('seed_rank') is None or record.get('cache_hit') or record.get('sent') is False:
-                    continue
-                request_key = (
-                    record.get('station'), record.get('base_height_m'),
-                    json.dumps(plain(record.get('tcp_target_pose')), sort_keys=True),
-                    json.dumps(plain(record.get('seed')), sort_keys=True), record.get('timeout_s'))
-                exact_requests[request_key] += 1
-        requested = [records for records in candidates.values()
-                     if any(record.get('seed_rank') is not None for record in records)]
-        return dict(
-            generated_geometry_candidates=int(self.stats.get('candidate_count', 0)),
-            prefilter_rejected_by_rule=dict(rejected),
-            entered_ik_candidate_count=len(requested),
-            logical_ik_requests=sum(record.get('seed_rank') is not None for record in self.ik_records),
-            real_service_request_count=sum(record.get('seed_rank') is not None and
-                                           not record.get('cache_hit') for record in self.ik_records),
-            exact_duplicate_request_count=sum(count - 1 for count in exact_requests.values()
-                                              if count > 1),
-            exact_duplicate_request_scope='同一运行、站位编号、高度、TCP目标、Seed和timeout；avoid_collisions固定为true',
-            cache_hit_count=sum(bool(record.get('cache_hit')) for record in self.ik_records),
-            successful_cache_hit_count=sum(bool(record.get('cache_hit')) and
-                                           bool(record.get('ik_success')) for record in self.ik_records),
-            rejected_cache_hit_count=sum(bool(record.get('cache_hit')) and
-                                         not bool(record.get('ik_success')) for record in self.ik_records),
-            ik_success_count=sum(bool(record.get('ik_success')) for record in self.ik_records
-                                 if record.get('seed_rank') is not None and not record.get('cache_hit') and record.get('sent') is not False),
-            collision_valid_count=sum(record.get('collision_valid') is True for record in self.ik_records),
-            entered_path_check_count=sum(record.get('path_valid') is not None for record in self.ik_records),
-            selected_candidate_count=len({record.get('view_candidate_id') for record in self.ik_records
-                                          if record.get('selected')}))
+        return candidate_pipeline_counts(self.ik_records, self.stats, plain)
 
     def record_ik(self, entry):
         self.ik_records.append(entry)
 
     def ik_request_summary(self):
-        by_roll = {}
-        by_seed = {}
-        prefilter_rejections = Counter()
-        for record in self.ik_records:
-            roll = str(record.get('camera_roll_deg'))
-            group = by_roll.setdefault(roll, dict(candidates=0, requests=0, ik_successes=0,
-                                                  collision_valid=0, selected=0, total_ms=0.,
-                                                  successful_ms=0., failed_ms=0.,
-                                                  prefilter_rejections={},
-                                                  candidate_ids=set(), selected_candidate_ids=set()))
-            candidate_id = record.get('view_candidate_id')
-            if candidate_id is not None:
-                group['candidate_ids'].add(candidate_id)
-                if record.get('selected'):
-                    group['selected_candidate_ids'].add(candidate_id)
-            rejection = record.get('prefilter_result', '')
-            if rejection.startswith('rejected:'):
-                reason = rejection.split(':', 1)[1]
-                group['prefilter_rejections'][reason] = (
-                    group['prefilter_rejections'].get(reason, 0) + 1)
-                prefilter_rejections[reason] += 1
-            if record.get('seed_rank') is None or record.get('cache_hit') or record.get('sent') is False:
-                continue
-            group['requests'] += 1
-            successful = bool(record.get('ik_success'))
-            group['ik_successes'] += int(successful)
-            group['collision_valid'] += int(record.get('collision_valid') is True)
-            duration = float(record.get('ik_duration_ms', 0.))
-            group['total_ms'] += duration
-            group['successful_ms' if successful else 'failed_ms'] += duration
-            seed_key = f"{record.get('seed_source')}:{record.get('seed_rank')}"
-            seed_group = by_seed.setdefault(seed_key, dict(requests=0, successes=0, total_ms=0.))
-            seed_group['requests'] += 1
-            seed_group['successes'] += int(successful)
-            seed_group['total_ms'] += duration
-        for group in by_roll.values():
-            group['candidates'] = len(group.pop('candidate_ids'))
-            group['selected'] = len(group.pop('selected_candidate_ids'))
-            requests = group['requests']
-            successes = group['ik_successes']
-            group['ik_success_rate'] = successes / requests if requests else None
-            group['mean_success_ms'] = group['successful_ms'] / successes if successes else None
-            failures = requests - successes
-            group['mean_failure_ms'] = group['failed_ms'] / failures if failures else None
-        for group in by_seed.values():
-            group['success_rate'] = group['successes'] / group['requests'] if group['requests'] else None
-        request_count = sum(record.get('seed_rank') is not None and not record.get('cache_hit') and record.get('sent') is not False
-                            for record in self.ik_records)
-        cache_hits = sum(bool(record.get('cache_hit')) for record in self.ik_records)
-        total_ik_ms = sum(float(record.get('ik_duration_ms', 0.)) for record in self.ik_records
-                          if record.get('seed_rank') is not None and not record.get('cache_hit') and record.get('sent') is not False)
-        return dict(candidate_records=len(self.ik_records), by_camera_roll=by_roll,
-                    by_seed_source_and_rank=by_seed,
-                    prefilter_rejections=prefilter_rejections,
-                    selected_rolls=[record.get('camera_roll_deg') for record in self.ik_records
-                                    if record.get('selected') and record.get('seed_rank') is not None],
-                    requests=request_count, cache_hits=cache_hits, total_ik_ms=total_ik_ms)
+        return ik_request_summary(self.ik_records)
 
 
 def main():
@@ -2456,7 +1548,7 @@ def main():
     parser.add_argument('--collision-map', required=True, type=Path)
     parser.add_argument('--map-data', required=True, type=Path)
     parser.add_argument('--optimization-config', type=Path,
-                        default=ROOT/'config/mobile_ik_baseline.json')
+                        default=ROOT/'config/experiments/simulation/mobile_ik_baseline.json')
     parser.add_argument('--count', type=int, required=True)
     add_depth_recording_argument(parser)
     parser.add_argument('--multi-station', action='store_true', help='仅仿真：启用多站连续巡检')
@@ -2464,7 +1556,7 @@ def main():
                         help='只执行原点D455/PnP初始扫描，不运行站位选择或巡检')
     parser.add_argument('--station-budget', type=int, default=18)
     parser.add_argument('--max-views', type=int, default=150,
-                        help='每个实机视点降级阶段最多检查的几何候选数')
+                        help='每个视点降级阶段最多检查的几何候选数，首阶段另受仿真配置限制')
     parser.add_argument('--view-budget', type=float, default=12.)
     parser.add_argument('--speed-percent', type=int, default=40)
     parser.add_argument('--capture-candidate-pool', action='store_true',
@@ -2518,7 +1610,7 @@ def main():
     if args.candidate_pool_top_k < 1 or args.candidate_pool_station < 1:
         parser.error('candidate pool station and top-k must be positive')
     args.modes = ('map_moveit',)
-    args.planner_id = json.loads((ROOT/'config/inspection_planning.json').read_text())['planner_id']
+    args.planner_id = json.loads((ROOT/'config/planning/inspection_planning.json').read_text())['planner_id']
     rclpy.init()
     app = None
     try:
@@ -2543,7 +1635,7 @@ def main():
     finally:
         if app is not None:
             app.node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

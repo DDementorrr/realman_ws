@@ -14,7 +14,7 @@ from rclpy.executors import MultiThreadedExecutor
 from std_srvs.srv import Trigger
 from inspection_pkg.align_node import AlignNode
 from inspection_pkg import targets
-from inspection_pkg.inspection_safety import NAMES,turning_points
+from inspection_pkg.inspection_safety import NAMES
 from inspection_pkg.hardware_auto_inspection_v2 import HardwareAutoInspectionV2
 from rclpy.parameter import Parameter
 from types import SimpleNamespace

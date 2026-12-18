@@ -18,15 +18,20 @@ from scipy.spatial.transform import Rotation
 from shape_msgs.msg import SolidPrimitive
 from rcl_interfaces.srv import GetParameters
 from sensor_msgs.msg import JointState
+from inspection_core.view_search import view_joint_metrics
+# 在线规划与回放共用同一平面坐标变换，避免两份公式逐渐产生偏差。
+from inspection_core.mobile_geometry import planar_base_transform as base_tf
+from candidate_pool import iter_json_array
+from simulation_profile import VIEW_JOINT_GATES, VIEW_SEARCH
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = [f'joint{i}' for i in range(1, 7)]
 LIMITS = np.array([3.1, 2.268, 2.355, 3.1, 2.233, 6.28])
 EXPECTED_MODEL_SHA256 = '16554a845c886180794b29a4a6d69d47f8216e37b01255f1435dd1b78cd61827'
-DELTA_LIMITS = (2.0, 2.6, 3.0)
+# 兼容旧回放脚本对两个阈值表的直接导入。
+DELTA_LIMITS, MARGIN_LIMITS = zip(*VIEW_JOINT_GATES)
 POSITION_TOLERANCE_M = .001
 ANGLE_TOLERANCE_RAD = math.radians(.5)
-MARGIN_LIMITS = (.10, .05, .02)
 
 
 def pose(matrix):
@@ -42,17 +47,7 @@ def robot_state(joints):
         name=NAMES, position=list(map(float, joints))))
 
 
-def base_tf(site, height):
-    result = np.eye(4)
-    yaw = float(site[2])
-    result[:2, :2] = [[math.cos(yaw), -math.sin(yaw)],
-                      [math.sin(yaw), math.cos(yaw)]]
-    result[:3, 3] = [float(site[0]), float(site[1]), float(height)]
-    return result
-
-
 def load_candidates(path, wanted):
-    from run_mobile_inspection import iter_json_array
     found = {}
     for item in iter_json_array(path, 'candidates'):
         candidate_id = item.get('candidate_id')
@@ -96,7 +91,7 @@ class Replay:
             ET.tostring(description, encoding='unicode').encode()).hexdigest()
         if self.model_sha256 != EXPECTED_MODEL_SHA256:
             raise RuntimeError(f'RM65B/F120/D455 model fingerprint mismatch: {self.model_sha256}')
-        self.planner_id = json.loads((ROOT/'config/inspection_planning.json').read_text())['planner_id']
+        self.planner_id = json.loads((ROOT/'config/planning/inspection_planning.json').read_text())['planner_id']
         self.stats = {'planning_calls': 0, 'state_validity_calls': 0}
 
     def call(self, name, request, timeout=20.):
@@ -254,13 +249,11 @@ def evaluate(replay, candidate, seed, marker, hand_eye, intrinsics, image_shape,
     if q is None or not state_valid:
         return row
     stage = int(candidate['degradation_stage'])
-    margin = float(np.min(1. - np.abs(q)/LIMITS))
-    delta = float(np.max(np.abs(q-home)))
+    margin, delta, outside_gate = view_joint_metrics(q, home, VIEW_JOINT_GATES[stage], joint_limits=LIMITS)
     row.update(solution=q.tolist(), joint_margin=margin, joint_delta_rad=delta)
-    if delta > DELTA_LIMITS[stage] or margin < MARGIN_LIMITS[stage]:
+    if outside_gate:
         row['view_rejection'] = 'view_degradation_limit'
         return row
-    from mobile_geometry import base_tf
     camera_world = (base_tf(candidate['station_pose'], candidate['base_height_m'])
                     @ replay.fk(q) @ hand_eye)
     row['view_rejection'] = visibility_world.visible(marker, camera_world, intrinsics, image_shape)
@@ -363,7 +356,7 @@ def main():
             with output.open('a') as stream:
                 stream.write(json.dumps(record, ensure_ascii=False)+'\n')
             records.append(record)
-        summary = dict(case=args.case, target_id=args.target, batch=args.batch,
+        summary = dict(view_search=VIEW_SEARCH, case=args.case, target_id=args.target, batch=args.batch,
                        order=order, output=str(output), records=records,
                        cache_enabled=False, fixed_seed=True, timeout_s=.05,
                        avoid_collisions=True, collision_map_sha256=replay_data['scene_collision_map_sha256'],

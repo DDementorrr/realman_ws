@@ -10,7 +10,7 @@
 |---|---|---|
 | `src/realman_rm65/rm_description` | 持久化 RM65B 校准模型 | 共用，需确认拓展坞现场模型身份 |
 | `src/realman_rm65/rm_driver`、`rm_control`、`rm_ros_interfaces` | RM65 驱动、控制和消息 | Docker 构建输入，驱动包保持冻结基线 |
-| `src/realman_rm65/robot_realman_moveit_config`、`src/inspection_pkg` | MoveIt 配置和巡检公共逻辑 | Docker 构建输入；运行仍需现场参数和接口匹配 |
+| `src/realman_rm65/robot_realman_moveit_config`、`src/inspection_core`、`src/inspection_pkg` | MoveIt 配置、多站搜索控制/执行顺序核心、巡检 ROS 节点 | Docker 构建输入；候选环境查询留在仿真侧，实机底盘 backend 尚未实现 |
 | `src/realsense-ros`、`src/ros2_adapters/rm65b_deployment_adapter` | 相机和部署接口契约 | Docker 选取相机驱动、消息和描述，不带 Gazebo 专用接口契约包 |
 | `src/ros2_adapters/rm65b_hardware_bringup` | 实机启动入口 | 当前转接机械臂硬件 launch，不含多站底盘 backend |
 | `scripts/inspection_sim`、`robot_gazebo`、仿真 bringup 和实验脚本 | Gazebo 场景、多站仿真与评分 | 留在同一个 Git 工作区，硬件镜像不复制、不构建 |
@@ -19,7 +19,13 @@
 
 实机分支保留完整工程的 Git 跟踪内容，以便实机与仿真继续共用规则和模型。分支不会缩小 clone。硬件镜像通过 Dockerfile 的显式源码输入和 colcon 包选择隔离运行依赖。拓展坞应 clone 已提交的 `hardware/mobile-multistation`，不要打包复制开发机整个目录。
 
-当前目录边界仍在整理中。`inspection_pkg` 内同时有算法、ROS 节点和实机流程，多站规划入口也直接依赖 Gazebo 应用。完整问题清单、配置/脚本整理规则和分阶段改造顺序见[工作区架构审查](docs/architecture/2026-12-14-工作区架构审查与分阶段整理.md)。该文档描述目标结构与尚未完成项，不表示核心算法包或多站实机后端已经建成。
+修改入口见[架构整理与接续计划](docs/architecture/2026-12-18-巡检架构整理与接续计划.md)。算法与执行顺序放在 [inspection_core](src/inspection_core/README.md)，仿真查询、动作和实验记录放在 [inspection_sim](scripts/README.md)，固定基座实机流程与 ROS 节点放在 [inspection_pkg](src/inspection_pkg/README.md)。实机移动底盘 backend 尚未接入。调整参数先查[配置索引](config/README.md)。历次迁移证据见[工作区架构核查](docs/architecture/2026-12-17-工作区架构现状核查.md)和[分阶段整理记录](docs/architecture/2026-12-14-工作区架构审查与分阶段整理.md)。
+
+规划 JSON 的实际字段读取者和覆盖顺序列于[配置入口与清单](config/README.md)。硬件 YAML 模板不自动装载，需显式提供拓展坞本地文件。
+
+纯巡检几何、必要可达性筛选、参数化关节路径数值处理与站间任务契约已移入 [`inspection_core`](src/inspection_core/README.md)，包括固定基座对齐中的数值筛选、多站候选提名排序、站位静态几何筛选、站位姿态生成、站位地图证据排序、站内视点评分排序、站位目标尝试次序、多站请求/响应状态、候选覆盖决策、关节名称排序、路径加密/共线压缩和拍摄反馈匹配。核心管理提名组、单候选评估顺序、预算截断、覆盖选择、pending 和下一站起点。地图对象及 RM4D 查询、Gazebo 碰撞、MoveIt IK、连续路径规划和执行仍由仿真应用提供。硬件巡检和仿真预演共用核心关节向量计算，RM65 关节顺序由调用方传入；五度裕量、速度上限和 MoveIt 场景规则仍在 `inspection_pkg`。旧 Python import、`plan_multistation(start)` 与节点方法保留兼容入口。采集包的图像数值预处理也由核心提供，OpenCV 检测与文件存储仍在应用包。冻结候选池的记录读取和筛选单列为仿真数据模块，离线回放不再导入 ROS 运行器。视觉恢复中的候选分组排序也归核心管理，投影计算仍由仿真适配提供。常用构建、仿真、检查和现场脚本按副作用分类见[脚本入口索引](scripts/README.md)。
+
+规划配置的实际加载者、字段覆盖顺序、源码/安装路径边界和未确认用途见[配置入口与所有权](config/README.md)。配置文件存在本身不代表对应模式已经运行验证。
 
 ## 原生环境构建
 
@@ -53,7 +59,7 @@ out=$(mktemp -d records/manual-mobile-XXXXXX)
 sim=scripts/inspection_sim
 old=data/reachability/mobile-rm65-20261118
 new=data/reachability/mobile-rm65-1p5m-20261120
-base=config/mobile_ik_baseline.json
+base=config/experiments/simulation/mobile_ik_baseline.json
 echo "$out"
 ```
 
@@ -107,6 +113,8 @@ cat "$out/full/score.json"
 
 底盘停车点由运行时观测和规划选出。对照 `run/multistation_plan.json`、`run/multistation_execution.json` 和 `score.json`，可以分别查到计划、实际执行和照片验收结果。
 
+多站搜索由 `MobileStationPlanner` 管理。共用核心的 `view_search` 负责分阶段预算、初值筛选和解评分，`execution` 管理站点顺序、站内复测与拍摄顺序和撤退时机。仿真适配层提供地图、碰撞、IK、连续路径、观测与动作，并保存照片和实验记录。仿真参数和三阶段筛选门槛见[巡检仿真配置](config/profiles/simulation/inspection.json)。
+
 **想看三站之间怎样转移**，可以手动分两端启动。保留上面准备好场景和变量的终端作为任务端。先在该终端打印场景的绝对路径：
 
 ```bash
@@ -145,10 +153,10 @@ cat "$gui_run/score.json"
 
 | 想观察的变化 | 地图或配置 |
 |---|---|
-| 单站原流程、连续扫描、复用合格复测帧、两项合用 | 依次选 `config/mobile_flow_A_baseline.json`、`config/mobile_flow_S_link1_scan.json`、`config/mobile_flow_R_remeasure_reuse.json`、`config/mobile_flow_SR_combined.json` |
+| 单站原流程、连续扫描、复用合格复测帧、两项合用 | 依次选 `config/experiments/simulation/mobile_flow_A_baseline.json`、`config/experiments/simulation/mobile_flow_S_link1_scan.json`、`config/experiments/simulation/mobile_flow_R_remeasure_reuse.json`、`config/experiments/simulation/mobile_flow_SR_combined.json` |
 | 只换 RM4D 地图 | 同一个策略 JSON，地图参数分别传 `"$old"`、`"$new"` |
-| 多站分批尝试 IK 初值 | 固定地图，把 `"$base"` 换成 `config/mobile_ik_staged.json` |
-| 多站按预计轨迹时间选择站内访问顺序 | 固定地图，选 `config/mobile_station_time_order.json` |
+| 多站分批尝试 IK 初值 | 固定地图，把 `"$base"` 换成 `config/experiments/simulation/mobile_ik_staged.json` |
+| 多站按预计轨迹时间选择站内访问顺序 | 固定地图，选 `config/experiments/simulation/mobile_station_time_order.json` |
 | 多站原点补扫、到站换光心 | 使用下面的四个视觉恢复预设 |
 
 例如，在同一三域场景只换新图，跑完仍用多站评分器验收。
@@ -211,7 +219,7 @@ ros2 launch rm65b_hardware_bringup hardware.launch.py use_rviz:=false
 原生环境从新终端载入 `source source_hardware_env.sh`；容器内则先载入相同脚本。规划/反馈入口默认不启动驱动和运动：
 
 ```bash
-ros2 launch manipulation_bringup hardware.launch.py
+ros2 launch rm65b_hardware_bringup hardware.launch.py
 ```
 
 运行 `scripts/source_build_deps.sh` 后，两种 MoveIt launch 会只对 `move_group` 设置 `LD_PRELOAD`，让 `moveit_simple_controller_manager` 在进程退出前保持加载。该设置用于规避 Humble MoveIt 2.5.10 退出时插件卸载与 ROS 回调组销毁次序导致的段错误；RViz、Gazebo 和其他 ROS 进程不继承此预加载项。

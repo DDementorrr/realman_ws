@@ -1,0 +1,29 @@
+# 诊断用负例模板。当前驱动没有 TCP 轮询反馈；如需复现，仅在拓展坞本地副本填写地址。
+rm_driver:
+  ros__parameters:
+    arm_ip: "REPLACE_WITH_ARM_IP"
+    tcp_port: 8080
+    arm_type: RM_65
+    arm_dof: 6
+    # 当前驱动不会用这些值启用 TCP 轮询。此文件仅作故障对照，反馈配置请用 rm65_site_feedback.yaml。
+    udp_ip: ""
+    udp_cycle: 0
+    udp_port: 0
+    udp_force_coordinate: 0
+    udp_hand: false
+    udp_plus_base: false
+    udp_plus_state: false
+    udp_joint_speed_state: false
+    udp_lift_state: false
+    udp_expand_state: false
+    udp_arm_current_status: false
+    udp_aloha_state: false
+    trajectory_mode: 0
+    radio: 0
+    arm_joints:
+    - joint1
+    - joint2
+    - joint3
+    - joint4
+    - joint5
+    - joint6

@@ -99,25 +99,33 @@ def launch_setup(context):
     ])
     gazebo_description = ParameterValue(gazebo_xml, value_type=str)
     headless = LaunchConfiguration("headless").perform(context).lower() in {"1", "true", "yes"}
-    # This migration deliberately selects Gazebo Harmonic (gz-sim 8) on Humble.
-    # The Harmonic package set must be installed before launching this file.
-    # ros_gz_sim appends ``--force-version`` from its ``gz_version`` launch
-    # argument.  Do not repeat it here: gz-sim rejects duplicate version flags.
+    # 此次迁移特意在 Humble 上选用 Gazebo Harmonic（gz-sim 8）。
+    # 启动本文件前必须先安装 Harmonic 软件包集合。
+    # ros_gz_sim 会依据 ``gz_version`` 启动参数自动追加 ``--force-version``。
+    # 不要在此重复添加：gz-sim 会拒绝重复的版本标志。
+    # gz_args 用于拼接 gz sim 的命令行参数：
+    #   -v 3            提升日志级别，便于排查仿真/插件加载问题；
+    #   -s              headless 模式下以 server-only 方式运行，不启动 GUI；
+    #   末尾的 world 为要加载的 SDF/世界文件路径。
     gz_args = f"-v 3 {'-s ' if headless else ''}{world}"
 
+    # 通过 ros_gz_sim 官方 launch 启动 Gazebo Harmonic 仿真进程。
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution([FindPackageShare("ros_gz_sim"), "launch", "gz_sim.launch.py"])
         ),
-        # Deliberately no -r: configure first, then unpause and activate.
+        # 特意不加 -r：先完成配置，再解除暂停并激活。
         launch_arguments={"gz_args": gz_args}.items(),
     )
+    # 订阅 Gazebo 的 /clock 话题并桥接到 ROS 2，从而驱动 use_sim_time。
+    # ``[`` 表示 gz -> ROS 的单向桥接。
     clock_bridge = Node(
         package="ros_gz_bridge",
         executable="parameter_bridge",
         arguments=["/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock"],
         output="screen",
     )
+    # 将 gazebo_xml 展开得到的机器人模型字符串注入 empty 世界并命名为 rm65b。
     spawn_robot = Node(
         package="ros_gz_sim",
         executable="create",
@@ -125,12 +133,16 @@ def launch_setup(context):
         output="screen",
     )
     # RSP直接加载与MoveIt相同的固定模型，不移除mimic或修改关节类型。
+    # publish_frequency 设为 250Hz，保证高频 TF 查询（如视觉伺服/标定）时不为瓶颈。
     robot_state_publisher = Node(
         package="robot_state_publisher",
         executable="robot_state_publisher",
         parameters=[moveit_config.robot_description, {"use_sim_time": True, "publish_frequency": 250.0}],
         output="screen",
     )
+    # 第二个 RSP 发布 Gazebo 侧真正使用的描述（含传感器/插件等差异）。
+    # 为避免与上面的 RSP 争抢 /robot_description 与 /tf 等话题，
+    # 这里统一重映射到 /robot_description_gazebo 及 *_unused 命名空间。
     gazebo_description_publisher = Node(
         package="robot_state_publisher",
         executable="robot_state_publisher",
@@ -144,6 +156,9 @@ def launch_setup(context):
         ],
         output="screen",
     )
+    # 静态 TF：把仿真世界坐标系 world 与机器人基座 base_link 对齐，
+    # 抬高 0.15m 以匹配机器人放置的平台/地面高度。
+    # 仅在非 mobile_base（固定基座）模式下发布；移动底盘自带 odom->base_link。
     world_to_base = Node(
         package="tf2_ros",
         executable="static_transform_publisher",
@@ -151,18 +166,26 @@ def launch_setup(context):
         parameters=[{"use_sim_time": True}],
         output="screen",
     )
+    # 需要加载的控制器列表：关节状态广播器保证 joint_states 输出，
+    # rm_group_controller 负责机械臂轨迹执行；移动底盘存在时再追加底盘控制器。
     controllers = ["joint_state_broadcaster", "rm_group_controller"]
     if mobile_base:
         controllers.append("inspection_base_controller")
+    # 第一步：在 Gazebo 仍处于暂停状态时只加载（--inactive）控制器参数，
+    # 此时不激活，避免轨迹尚未准备就绪时控制器开始消费数据。
+    # 非 headless 的 Gazebo GUI 加载渲染插件可能需要一分多钟，
+    # 因此把 controller-manager 等待超时放宽到 180s。
     controller_spawner = Node(
         package="controller_manager",
         executable="spawner",
-        # Configure while Gazebo is paused; activation happens after unpause.
-        # A non-headless Gazebo GUI may take well over a minute to load its
-        # rendering plugins before controller_manager becomes available.
+        # 在 Gazebo 暂停期间完成配置；解除暂停后再进行激活。
+        # 非 headless 的 Gazebo GUI 加载渲染插件可能需要一分多钟，
+        # 之后 controller_manager 才会可用。
         arguments=[*controllers, "--inactive", "--controller-manager-timeout", "180"],
         output="screen",
     )
+    # 通过 gz service 调用 WorldControl 服务解除仿真暂停，
+    # 让物理引擎在控制器已就绪后才开始推进时间。
     unpause = ExecuteProcess(
         cmd=[
             "gz", "service", "-s", "/world/empty/control",
@@ -172,6 +195,8 @@ def launch_setup(context):
         ],
         output="screen",
     )
+    # 第二步：仿真解暂停后，以组为单位一次性激活所有控制器，
+    # 保证 joint_state_broadcaster 与轨迹控制器同时开始工作。
     controller_activator = Node(
         package="controller_manager",
         executable="spawner",
@@ -181,8 +206,13 @@ def launch_setup(context):
         ],
         output="screen",
     )
+    # 可选 LD_PRELOAD 注入（例如用于运行时打补丁/性能分析），未设置则不注入。
     moveit_plugin = os.environ.get('REALMAN_MOVEIT_PLUGIN_PRELOAD')
     moveit_env = {'LD_PRELOAD': moveit_plugin} if moveit_plugin else None
+    # MoveIt 主节点：加载完整 moveit_config（几何/语义/运动学/关节限位/规划管线），
+    # 并开启 use_sim_time 与仿真时钟同步。
+    # allowed_execution_duration_scaling 放大到 5.0，
+    # 避免仿真速度波动导致执行阶段被判超时。
     move_group = Node(
         package="moveit_ros_move_group",
         executable="move_group",
@@ -194,6 +224,9 @@ def launch_setup(context):
         ],
         output="screen",
     )
+    # RViz 可视化：可通过 rviz_config 参数覆盖默认配置，
+    # 否则按 deployed 标志在部署版与仿真版配置间二选一。
+    # 同时把 interface_profile 通过参数与环境变量传入，便于界面/插件区分模式。
     rviz = Node(
         package="rviz2",
         executable="rviz2",
@@ -211,6 +244,9 @@ def launch_setup(context):
         condition=IfCondition(LaunchConfiguration("use_rviz")),
         output="screen",
     )
+    # 目标位姿执行节点：订阅 /manipulation/rm65b/target_pose，
+    # 调用 MoveIt 完成规划并执行。规划组在部署模式使用 rm_group，
+    # 仿真模式使用 rm65_arm；其余规划参数由 launch 参数下发。
     target_executor = Node(
         package="manipulation_moveit_adapter",
         executable="target_pose_executor",
@@ -233,16 +269,19 @@ def launch_setup(context):
         output="screen",
     )
 
+    # 部署模式下额外启动部署-仿真桥接节点，用于对接实机接口语义。
     bridge = Node(package="rm65b_simulation_adapter", executable="deployed_sim_bridge",
                   parameters=[{"use_sim_time": True}], output="screen") if deployed else None
     return [
+        # 设置 GZ_SIM_RESOURCE_PATH，使 Gazebo 能按相对路径解析模型与贴图资源。
         SetEnvironmentVariable(
             "GZ_SIM_RESOURCE_PATH",
             os.pathsep.join(
                 value for value in [
+                    # 让 Gazebo 能找到包内的 description 资源目录
                     str(description_share.parent),
-                    # World-local visual assets (for example the ArUco marker
-                    # textures) are referenced by filename from SDF files.
+                    # 世界本地的视觉资源（例如 ArUco 标记贴图）
+                    # 在 SDF 文件中以文件名形式被引用。
                     str(gazebo_share.parent),
                     os.environ.get("GZ_SIM_RESOURCE_PATH", ""),
                 ] if value

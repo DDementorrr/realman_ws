@@ -11,6 +11,10 @@ import cv2
 import numpy as np
 
 from inspection_pkg import calibration as calib
+from inspection_core.perception_geometry import (
+    square_marker_object_points,
+    tool_offset_from_pixel_error as _tool_offset_from_pixel_error,
+)
 
 
 def _dict(dict_name):
@@ -52,9 +56,7 @@ def detect_aruco_center(img, K, D, dict_name='DICT_4X4_50', marker_id=0,
         if idx is None:
             return None
     c = corners[idx].reshape(-1, 2)
-    half = marker_len / 2.0
-    objp = np.array([[-half, half, 0], [half, half, 0],
-                     [half, -half, 0], [-half, -half, 0]], np.float32)
+    objp = square_marker_object_points(marker_len)
     ok, rvec, tvec = cv2.solvePnP(objp, c.astype(np.float32),
                                   np.asarray(K, np.float64),
                                   np.asarray(D, np.float64).reshape(-1, 1))
@@ -83,18 +85,5 @@ def detect(img, K, D, target_type='chessboard', board=(6, 4, 0.030),
 
 
 def tool_offset_from_pixel_error(du, dv, Z, K, R_tool_cam, gain=1.0):
-    """像素误差 -> 工具坐标系平移量(m)。
-
-    du,dv : 目标像素 - 期望像素（+x 向右，+y 向下）
-    Z     : 目标在相机系的深度(m)
-    K     : 内参 3x3
-    R_tool_cam : 相机系 -> 工具系的旋转（3x3）
-
-    推导：目标在相机系 X = du/fx*Z, Y = dv/fy*Z；把目标移到画面中心需要
-    相机朝目标方向平移相同的量（相机平移 +X 会让目标在画面中向左移），故
-    Δcam = (+du/fx*Z, +dv/fy*Z, 0)。
-    """
-    fx, fy = float(K[0, 0]), float(K[1, 1])
-    d_cam = np.array([du / fx * Z, dv / fy * Z, 0.0]) * float(gain)
-    d_tool = np.asarray(R_tool_cam, np.float64) @ d_cam
-    return d_tool, d_cam
+    """兼容旧参数名并转发像素误差的纯几何计算。"""
+    return _tool_offset_from_pixel_error(du, dv, Z, K, R_tool_cam, gain)
