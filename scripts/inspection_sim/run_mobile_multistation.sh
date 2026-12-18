@@ -16,7 +16,7 @@ count="$2"
 [[ "$count" =~ ^[1-9][0-9]*$ ]] || usage
 output="$3"
 map_data="${4:-data/reachability/mobile-rm65-20261118}"
-ik_config="${5:-config/experiments/simulation/mobile_ik_baseline.json}"
+ik_config="${5:-config/experiments/simulation/mobile_inspection_baseline.json}"
 mode="${6:---multi-station}"
 [[ "$mode" == --multi-station || "$mode" == --scan-only ]] || usage
 [[ "$ROS_DOMAIN_ID" == 86 ]] || { echo 'ROS_DOMAIN_ID must be 86' >&2; exit 1; }

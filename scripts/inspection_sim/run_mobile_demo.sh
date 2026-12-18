@@ -17,7 +17,7 @@ esac
 [[ "$ROS_DOMAIN_ID" == 86 ]] || usage
 [[ ! -e "$2" ]] || { echo "Output already exists: $2" >&2; exit 1; }
 map_data="${3:-data/reachability/mobile-rm65-20261118}"
-ik_config="${4:-config/experiments/simulation/mobile_ik_baseline.json}"
+ik_config="${4:-config/experiments/simulation/mobile_inspection_baseline.json}"
 [[ -f "$map_data/rm4d.npz" && -f "$map_data/manifest.json" ]] || { echo "Missing RM4D map: $map_data" >&2; exit 1; }
 [[ -f "$ik_config" ]] || { echo "Missing IK config: $ik_config" >&2; exit 1; }
 capture_args=()

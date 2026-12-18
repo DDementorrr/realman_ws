@@ -24,7 +24,7 @@ esac
 [[ "$ROS_DOMAIN_ID" == 86 ]] || { echo 'ROS_DOMAIN_ID must be 86' >&2; exit 1; }
 [[ ! -e "$2" ]] || { echo "Output already exists: $2" >&2; exit 1; }
 map_data="${3:-data/reachability/mobile-rm65-20261118}"
-ik_config="${4:-config/experiments/simulation/mobile_ik_baseline.json}"
+ik_config="${4:-config/experiments/simulation/mobile_inspection_baseline.json}"
 [[ -f "$map_data/rm4d.npz" && -f "$map_data/manifest.json" ]] || {
   echo "Missing RM4D map: $map_data" >&2
   exit 1

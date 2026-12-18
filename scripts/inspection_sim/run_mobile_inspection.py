@@ -1548,7 +1548,7 @@ def main():
     parser.add_argument('--collision-map', required=True, type=Path)
     parser.add_argument('--map-data', required=True, type=Path)
     parser.add_argument('--optimization-config', type=Path,
-                        default=ROOT/'config/experiments/simulation/mobile_ik_baseline.json')
+                        default=ROOT/'config/experiments/simulation/mobile_inspection_baseline.json')
     parser.add_argument('--count', type=int, required=True)
     add_depth_recording_argument(parser)
     parser.add_argument('--multi-station', action='store_true', help='仅仿真：启用多站连续巡检')

@@ -46,150 +46,49 @@ source scripts/source_sim_env.sh
 ros2 launch manipulation_bringup visual_box.launch.py
 ```
 
-## 手动复现移动巡检
+## 移动巡检仿真
 
-先在同一个新 Bash 终端执行下面的准备命令，再选一种任务。启动器会自行拉起 Gazebo 和 MoveIt，同一仿真域内一次跑一个任务。离线地图需已放在本机，每个地图目录应有 `manifest.json` 和 `rm4d.npz`。巡检节点使用工作区的 `.venv-reachability/bin/python`。
+在工作区根目录启动。两个入口都会自动创建 `records/实验名-单站或多站-日期时分/`，启动 Gazebo/MoveIt、运行任务并评分。配置和地图默认使用 SR 基线与旧 RM4D 地图，只有需要自定义时才传入覆盖参数。同名实验若在同一分钟重复启动，会自动在目录名后追加序号。
 
-```bash
-cd ~/realman_ws
-source scripts/source_sim_env.sh
-export ROS_DOMAIN_ID=86 ROS_LOCALHOST_ONLY=1
-mkdir -p records
-out=$(mktemp -d records/manual-mobile-XXXXXX)
-sim=scripts/inspection_sim
-old=data/reachability/mobile-rm65-20261118
-new=data/reachability/mobile-rm65-1p5m-20261120
-base=config/experiments/simulation/mobile_ik_baseline.json
-echo "$out"
-```
-
-仿真巡检默认保留原始深度关键帧。成功任务完成后精简其余原始深度，失败任务保留已存的深度。RGB 照片、位姿和反馈照常记录。需要逐帧复算时，给启动器命令加 `INSPECTION_DEPTH_RECORDING=all` 前缀，或直接给 Python 巡检命令加 `--depth-recording all`。保留数量和字节数见 `run/depth_recording.json`。 [记录规则与验证](docs/build-reports/2026-12-09-巡检实验原始深度记录精简.md)
-
-### 单站，看画面或跑四个用例
-
-`case1` 到 `case4` 各有 5、4、5、4 个目标，`case4` 带低障碍物。想看底盘到站和机械臂拍照，选第一组命令。想复核四例成功率，选第二组。每次重跑都换一个新的输出目录。
+单站入口打开 Gazebo 和 RViz，`case1` 至 `case4` 使用四组既有单墙场景。默认单站 SR 基线会执行连续扫描并复用合格复测帧。
 
 ```bash
-mkdir -p "$out/gui"
-bash "$sim/run_mobile_visual.sh" case1 "$out/gui/case1" "$old" "$base"
-python3 "$sim/score_mobile_cases.py" "$out/gui" case1
+bash scripts/inspection_sim/run_mobile_single_station.sh case1
 ```
+
+需要自定义实验名、地图或策略时，依次追加参数。
 
 ```bash
-bash "$sim/run_mobile_demo.sh" all "$out/four-cases" "$old" "$base"
+bash scripts/inspection_sim/run_mobile_single_station.sh case4 low-obstacle-test data/reachability/mobile-rm65-1p5m-20261120 config/experiments/simulation/mobile_ik_staged.json
 ```
 
-第一组同时打开 Gazebo 和 RViz。第二组无界面并自动评分，`all` 也可换成单个用例名。两种评分都在用例的父目录写入 `mobile_acceptance.json`。
-
-### 多站，先生成场景，再选扫描或完整拍摄
+先自动生成并检查一组新的多域场景。默认 seed offset 为 100，会生成 `domains2-seed3201`、`domains2-seed3202`、`domains3-seed3203` 和 `domains3-seed3204`，并打印场景集路径。
 
 ```bash
-python3 "$sim/prepare_multidomain_scenes.py" --output "$out/scenes"
-case_dir="$out/scenes/domains3-seed3104"
-count=13
+scenes="$(bash scripts/inspection_sim/prepare_mobile_multidomain_scenes.sh recovery 100)"
 ```
 
-| 要复现的场景 | `case_dir` 在 `$out/scenes/` 下的目录名 | `count` 全部目标数 |
-|---|---|---:|
-| 两域第一组 | `domains2-seed3101` | 9 |
-| 两域第二组 | `domains2-seed3102` | 9 |
-| 三域第一组 | `domains3-seed3103` | 15 |
-| 三域视觉恢复实验 | `domains3-seed3104` | 13 |
-
-仅验证原点能否认全各域标识时，运行以下两行。结果看 `scan_domain_coverage.json` 中各域的 `missing_ids`。早期 `run_mobile_scan_only.sh` 把目标数固定为 4，复现按总数触发的补扫应使用下面的入口。
+多站入口接收这一步生成的 `SCENE_DIR`，根据其中的标识图数量读取目标数，自动启动全流程并评分。默认运行无界面仿真。
 
 ```bash
-bash "$sim/run_mobile_multistation.sh" "$case_dir/scene" "$count" "$out/scan" "$old" "$base" --scan-only
-python3 "$sim/score_origin_domain_coverage.py" "$case_dir" "$out/scan"
+bash scripts/inspection_sim/run_mobile_multistation_auto.sh "$scenes/domains3-seed3203/scene" multi-seed3203
 ```
 
-要验证连续转站、复测和最终照片，去掉 `--scan-only`。这个启动器默认无界面。任务退出后单独评分，失败的运行也保留评分。
+视觉恢复对比使用同一组修复后的场景和相同地图，分别运行 SR 基线与恢复策略。对 3201–3204 四个场景各执行一次基线和一次恢复，共八轮。恢复策略在原点扫描阶段补扫，并在到站时尝试换光心。不要只用 3104 作为恢复效果结论。
 
 ```bash
-bash "$sim/run_mobile_multistation.sh" "$case_dir/scene" "$count" "$out/full" "$old" "$base"
-python3 "$sim/score_mobile_multistation.py" "$case_dir/scene" "$out/full" > "$out/full/score.json"
-cat "$out/full/score.json"
+for scene in "$scenes"/domains*/scene; do
+  name="$(basename "$(dirname "$scene")")"
+  bash scripts/inspection_sim/run_mobile_multistation_auto.sh "$scene" "$name-sr"
+  bash scripts/inspection_sim/run_mobile_multistation_auto.sh "$scene" "$name-recovery" \
+    data/reachability/mobile-rm65-20261118 \
+    config/experiments/simulation/mobile_inspection_recovery.json
+done
 ```
 
-底盘停车点由运行时观测和规划选出。对照 `run/multistation_plan.json`、`run/multistation_execution.json` 和 `score.json`，可以分别查到计划、实际执行和照片验收结果。
+每轮记录都会保存输入场景和配置散列、策略快照、任务日志、任务与评分退出码及评分结果。总退出码为任务或评分失败时的非零值，失败记录仍保留。原始深度默认保留关键帧，需逐帧复算时设置 `INSPECTION_DEPTH_RECORDING=all`。多站计划、逐站执行、照片和视觉恢复触发情况见每轮目录中的 `task/run/`、`score.json` 和 `session.json`。[深度记录规则](docs/build-reports/2026-12-09-巡检实验原始深度记录精简.md)
 
-多站搜索由 `MobileStationPlanner` 管理。共用核心的 `view_search` 负责分阶段预算、初值筛选和解评分，`execution` 管理站点顺序、站内复测与拍摄顺序和撤退时机。仿真适配层提供地图、碰撞、IK、连续路径、观测与动作，并保存照片和实验记录。仿真参数和三阶段筛选门槛见[巡检仿真配置](config/profiles/simulation/inspection.json)。
-
-**想看三站之间怎样转移**，可以手动分两端启动。保留上面准备好场景和变量的终端作为任务端。先在该终端打印场景的绝对路径：
-
-```bash
-realpath "$case_dir/scene/scene.sdf"
-```
-
-在第二个终端执行以下命令，按提示粘贴刚才的路径。看到 Gazebo 和 RViz 后回到任务端。
-
-```bash
-cd ~/realman_ws
-source scripts/source_sim_env.sh
-export ROS_DOMAIN_ID=86 ROS_LOCALHOST_ONLY=1 GZ_PARTITION=manual_mobile_gui
-read -r -p '场景 SDF 的绝对路径：' scene_sdf
-ros2 launch manipulation_bringup inspection_sim.launch.py world_file:="$scene_sdf" \
-  mobile_base:=true headless:=false use_rviz:=true
-```
-
-任务端直接启动同一个多站巡检节点并保存退出码。此处已经有仿真进程，无需再启动一份。评分后回到第二个终端按 Ctrl-C 关闭画面和仿真。
-
-```bash
-export GZ_PARTITION=manual_mobile_gui
-gui_run=$(mktemp -d "$out/full-gui-XXXXXX")
-result=0
-.venv-reachability/bin/python "$sim/run_mobile_inspection.py" --multi-station \
-  --collision-map "$case_dir/scene/collision_map.json" --count "$count" \
-  --map-data "$old" --optimization-config "$base" --output "$gui_run/run" \
-  > "$gui_run/task.log" 2>&1 || result=$?
-echo "$result" > "$gui_run/exit_code"
-python3 "$sim/score_mobile_multistation.py" "$case_dir/scene" "$gui_run" > "$gui_run/score.json"
-cat "$gui_run/score.json"
-```
-
-### 换参数复现不同策略
-
-启动命令的最后两个配置位置依次是地图目录和策略 JSON（扫描模式的 `--scan-only` 放在二者之后）。对比时固定场景与目标数，只替换表中所列输入，并给每次运行取不同目录名。
-
-| 想观察的变化 | 地图或配置 |
-|---|---|
-| 单站原流程、连续扫描、复用合格复测帧、两项合用 | 依次选 `config/experiments/simulation/mobile_flow_A_baseline.json`、`config/experiments/simulation/mobile_flow_S_link1_scan.json`、`config/experiments/simulation/mobile_flow_R_remeasure_reuse.json`、`config/experiments/simulation/mobile_flow_SR_combined.json` |
-| 只换 RM4D 地图 | 同一个策略 JSON，地图参数分别传 `"$old"`、`"$new"` |
-| 多站分批尝试 IK 初值 | 固定地图，把 `"$base"` 换成 `config/experiments/simulation/mobile_ik_staged.json` |
-| 多站按预计轨迹时间选择站内访问顺序 | 固定地图，选 `config/experiments/simulation/mobile_station_time_order.json` |
-| 多站原点补扫、到站换光心 | 使用下面的四个视觉恢复预设 |
-
-例如，在同一三域场景只换新图，跑完仍用多站评分器验收。
-
-```bash
-bash "$sim/run_mobile_multistation.sh" "$case_dir/scene" "$count" "$out/full-new-map" "$new" "$base"
-python3 "$sim/score_mobile_multistation.py" "$case_dir/scene" "$out/full-new-map" > "$out/full-new-map/score.json"
-```
-
-复现 12 月 4 日的视觉恢复对照时选 `domains3-seed3104`、13 个目标和旧图。保有原始记录的机器可以直接用 `records/mobile-visual-recovery-20261204-jmyS6h/presets/`。在只有源码和地图的机器上，运行下面这段即可从基线生成相同参数。四个名字依次表示原流程、只补扫、只换光心、两者合用。
-
-```bash
-python3 - "$base" "$out/presets" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-baseline = json.loads(Path(sys.argv[1]).read_text())
-dest = Path(sys.argv[2])
-dest.mkdir()
-for name in ("base", "scan", "probe", "both"):
-    preset = dict(baseline, origin_visual_recovery=name in ("scan", "both"))
-    if name in ("probe", "both"):
-        preset["arrival_visual_recovery"] = "occlusion"
-    (dest / f"{name}.json").write_text(json.dumps(preset, indent=2) + "\n")
-PY
-mode=both
-case_dir="$out/scenes/domains3-seed3104"
-bash "$sim/run_mobile_multistation.sh" "$case_dir/scene" 13 "$out/3104-$mode" "$old" "$out/presets/$mode.json"
-python3 "$sim/score_mobile_multistation.py" "$case_dir/scene" "$out/3104-$mode" > "$out/3104-$mode/score.json"
-```
-
-只想复验原点补扫时，在上面的扫描命令中用 `"$out/presets/scan.json"` 替换 `"$base"`，并换新输出目录。完整任务通过后，还要查 `run/events.jsonl` 和原点扫描记录才能判断恢复有没有触发。逐次结果、关键源码、原图和记录对照见[视觉漏检与恢复实验](docs/experiments/2026-12-04-多站巡检视觉漏检与恢复验证.md)。单站种子、模型和站位参数见[移动基座巡检指南](docs/guide/2026-11-30-RM65B移动基座巡检仿真.md)。
+常用入口不展开研究消融配置。地图对照、IK 策略和分阶段视觉恢复的历史复现见[视觉漏检与恢复实验](docs/experiments/2026-12-04-多站巡检视觉漏检与恢复验证.md)、[移动基座巡检指南](docs/guide/2026-11-30-RM65B移动基座巡检仿真.md)及[脚本入口索引](scripts/README.md)。低层参数完整形式保留在 `run_mobile_multistation.sh` 和 `run_mobile_inspection.py`。
 
 ## 四足拓展坞实机容器
 

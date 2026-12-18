@@ -13,7 +13,10 @@
 | 实机容器交互 shell | `bash scripts/docker_run_hardware.sh SITE.yaml CAMERA.yaml` | 开放 USB 和 host network，并只读挂载参数/地图。默认不启动驱动或运动 |
 | 手动启动现场机械臂/相机栈 | 设置 `REALMAN_SITE_DRIVER_PARAMS` 和 `REALMAN_SITE_CAMERA_PARAMS` 后运行 `bash scripts/start_hardware_stack_udp.sh` | 缺少本地文件时退出。只读取目标机显式提供的配置 |
 | 单独启动相机 | 设置 `REALMAN_SITE_CAMERA_PARAMS` 后运行 `bash tools/start_d455_manual.sh` | 使用拓展坞本地相机 YAML，不回退到仓库模板 |
-| 移动多站仿真 | `bash scripts/inspection_sim/run_mobile_multistation.sh SCENE_DIR EXPECTED_COUNT NEW_OUTPUT [MAP_DATA [IK_CONFIG [MODE]]]` | 加载本机仿真环境，在 ROS domain 86 启动 Gazebo 和 MoveIt。输出目录须不存在，生成 `launch.log`、`task.log`、`exit_code` 和 `run/`。退出码沿用任务进程结果 |
+| 单站移动巡检完整流程 | `bash scripts/inspection_sim/run_mobile_single_station.sh case1 [EXPERIMENT_NAME [MAP_DATA [IK_CONFIG]]]` | 自动按实验名和分钟时间戳创建 `records/` 目录，启动 Gazebo/RViz、运行并评分。默认使用 `mobile_inspection_baseline.json` |
+| 多站移动巡检完整流程 | `bash scripts/inspection_sim/run_mobile_multistation_auto.sh SCENE_DIR [EXPERIMENT_NAME [MAP_DATA [IK_CONFIG]]]` | 从场景标识图数量读取目标数，自动创建记录目录，启动 Gazebo/MoveIt、运行和评分。失败时保留任务、评分和退出码 |
+| 多域场景集生成与检查 | `bash scripts/inspection_sim/prepare_mobile_multidomain_scenes.sh [EXPERIMENT_NAME [SEED_OFFSET]]` | 按实验名和分钟时间戳创建 `records/` 目录，生成四组经几何检查的场景并打印场景集路径，不启动仿真 |
+| 移动多站仿真低层入口 | `bash scripts/inspection_sim/run_mobile_multistation.sh SCENE_DIR EXPECTED_COUNT NEW_OUTPUT [MAP_DATA [IK_CONFIG [MODE]]]` | 加载本机仿真环境，在 ROS domain 86 启动 Gazebo 和 MoveIt。输出目录须不存在，生成 `launch.log`、`task.log`、`exit_code` 和 `run/`。退出码沿用任务进程结果 |
 | 移动仿真离线评分 | `python3 scripts/inspection_sim/score_mobile_multistation.py SCENE_DIR OUTPUT_DIR` | 需要 NumPy。仅读场景真值和完整多站仿真输出，向标准输出打印 JSON，评分通过返回 0，评分未通过返回 2 |
 | 多站记录离线预演 | `python3 scripts/inspection_sim/preview_station_work.py OUTPUT_DIR/run` | 需要至少两站记录。抽查前两站的交接及机械臂路径，使用模拟反馈检查故障。另按计划回放各站复测、拍摄和撤退顺序。检查 JSON 中的 `recorded_station_targets.verified` 和 `reason`，旧记录可能仅支持抽查 |
 | 单站记录后处理 | `python3 scripts/inspection_sim/analyze.py --run RUN_DIR --truth TRUTH.json` | 需要 `observed_targets.json`、`events.jsonl`、`comparison.csv`、模式图像和真值文件。会在同一 `RUN_DIR` 写入 `acceptance.json`、`comparison_summary.json`、`comparison.png` 和 `photos_montage.png`。保留原始记录时，先复制整个运行目录并对副本执行 |
@@ -22,7 +25,9 @@
 | 初值批次记录复核 | `python3 scripts/inspection_sim/audit_seed_rescues.py records/mobile-rm4d-ik-attribution-20261203-txyYeo` | 读取已有两轮 JSONL 请求，打印反事实初值顺序统计，不调用 ROS/IK，不写记录 |
 | 多组规划结果分析 | `python3 scripts/inspection_sim/analyze_planner_groups.py --groups-root GROUPS_ROOT --output NEW_DIR` | 输入不完整时不能复现历史分析。当前默认 `records/planner-groups-20261114`、硬编码 seed 20261112 输入 `records/planner-comparison-20261114` 及两个硬件输入 `records/hardware-inspection-20261113-{190613,202104}` 均缺失。即使提供新 `GROUPS_ROOT`，仍需脚本要求的 seed 15/16 benchmark 输入、`visual_run`、truth、summary 和计划记录。输出目录会在输入校验前创建，输入不齐可能留下空目录；运行前应核对全部引用并指定全新输出目录 |
 
-从工作区根目录调用。多站运行器从 `SCENE_DIR` 读取 `scene.sdf` 和 `collision_map.json`，`EXPECTED_COUNT` 填场景的目标总数。默认 `MAP_DATA` 为 `data/reachability/mobile-rm65-20261118`，目录内需有 `rm4d.npz` 和 `manifest.json`。默认 `IK_CONFIG` 为 `config/experiments/simulation/mobile_ik_baseline.json`。第六个参数 `MODE` 可填 `--multi-station`（默认）或 `--scan-only`（只做原点扫描）。需要保留默认地图与配置并显式指定模式时，第 4、5 个参数都传 `""`。
+日常单站和多站任务使用上表自动入口，默认地图为 `data/reachability/mobile-rm65-20261118`，默认 SR 配置为 `config/experiments/simulation/mobile_inspection_baseline.json`。单站 `case1` 至 `case4` 自动生成对应场景。多站入口接收已生成的 `SCENE_DIR`，自动读取其中 `id*.png` 数量作为目标数。实验名、地图目录和配置 JSON 都可省略，需自定义时按顺序追加。
+
+`run_mobile_multistation.sh` 保留低层入口，供只扫描或手动控制输出目录的研究流程使用。它从 `SCENE_DIR` 读取 `scene.sdf` 和 `collision_map.json`，`EXPECTED_COUNT` 填场景目标数。默认地图为 `data/reachability/mobile-rm65-20261118`，默认配置为 `mobile_inspection_baseline.json`。第六个参数 `MODE` 可填 `--multi-station`（默认）或 `--scan-only`（只做原点扫描）。
 
 多站 shell 会先切到工作区根目录，因此相对地图/IK 配置参数按根目录解析，并将所选策略 JSON 传入 `--optimization-config`。直接调用 `run_mobile_inspection.py` 时，该参数缺省为源码根目录下的 baseline，相对显式路径则按当前工作目录解析。planner ID 随后固定从 `config/planning/inspection_planning.json` 加载，不由 IK 策略 JSON 或 Python CLI 覆盖。速度来自 `--speed-percent`，Link1 扫描配置可在该阶段临时覆盖速度。固定基座仿真 `run_inspection.py` 的 `--planner-id` 命令行参数覆盖共用 JSON 默认，硬件 V2 的 `--planner-id` 和 `--planning-time` 命令行参数也覆盖共用 JSON。硬件 V2 的共用 JSON 路径会先按源码根查找，再从 ament 包前缀回推当前工作区；普通 install 回退逻辑经过静态路径核对，本轮未构建普通 install。
 
@@ -48,7 +53,7 @@
 
 | 位置 | 内容 | 常见入口 |
 |---|---|---|
-| `inspection_sim/` | Gazebo 启动、场景、移动巡检、评分、回放、种子矩阵和一次性仿真分析 | `run_mobile_multistation.sh`、`prepare_multidomain_scenes.py`、`score_mobile_multistation.py` |
+| `inspection_sim/` | Gazebo 启动、场景、移动巡检、评分、回放、种子矩阵和一次性仿真分析 | `run_mobile_single_station.sh`、`run_mobile_multistation_auto.sh`、`prepare_multidomain_scenes.py` |
 | `reachability/` | RM4D/SDK 地图采样、索引、模型与流水线检查 | `run.py`、`validate_model.py`、`validate_sdk.py` |
 | 顶层 `build_*`、`setup_*`、`install_*` | 本机依赖构建或安装。部分安装脚本会更改系统包，不属于只读检查 | 先阅读脚本说明并确认操作系统 |
 | 顶层 `check_*`、`diagnose_*`、`verify_*` | 工作区、相机、驱动、模型和运行时检查，副作用由各脚本注释说明 | 运行前阅读脚本头部和帮助 |

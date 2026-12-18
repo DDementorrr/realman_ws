@@ -140,11 +140,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path,
                         help='必须是尚不存在的新records目录')
+    parser.add_argument('--seed-offset', type=int, default=0,
+                        help='为四种已校正布局生成另一组种子，目录编号随偏移量变化')
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     summaries = []
-    for case in CASES:
+    for template in CASES:
+        case = dict(template)
+        if args.seed_offset:
+            base_number = int(case['name'].rsplit('seed', 1)[1]) + args.seed_offset
+            case['name'] = case['name'].rsplit('seed', 1)[0] + f'seed{base_number}'
+            case['seed'] += args.seed_offset
+            case['domain_seed'] += args.seed_offset
         case_dir = output / case['name']
         scene_dir = case_dir / 'scene'
         case_dir.mkdir(parents=True, exist_ok=True)
